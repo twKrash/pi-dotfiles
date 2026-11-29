@@ -1,0 +1,45 @@
+// Before the main agent settles, send it back once per prompt to start the independent reviewer when its diff
+// requires one (see core.mjs). pi-subagents children are skipped: a reviewer must not be told to start a reviewer.
+import { gateMessage } from "./core.mjs";
+
+const REVIEWER = "a fresh, read-only `kapisch-reviewer` subagent (`reviewer` when kapisch is not installed)";
+const GATE = "review-gate";
+
+const textOf = (content) =>
+  typeof content === "string" ? content : (content ?? []).map((block) => block.text ?? "").join("");
+// A skill body Pi injected on its own; `/skill:name task` (text after the body) is a real prompt.
+const BARE_SKILL = /^<skill name=[\s\S]*<\/skill>\s*$/;
+
+// Session entries as gate calls.
+export function callsOf(entries) {
+  const calls = [];
+  for (const entry of entries) {
+    if (entry.type === "custom_message" && entry.customType === GATE) calls.push({ kind: "gate" });
+    const message = entry.type === "message" ? entry.message : undefined;
+    if (message?.role === "user" && !BARE_SKILL.test(textOf(message.content))) calls.push({ kind: "prompt" });
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block.type === "toolCall") calls.push({ kind: "tool", name: block.name, input: block.arguments });
+    }
+  }
+  return calls;
+}
+
+export default function (pi) {
+  if (process.env.PI_SUBAGENT_CHILD) return;
+  // Backs up the session check in callsOf, in case the gate's entry is not part of the context entries.
+  let sentBack = false;
+  pi.on("before_agent_start", (event) => {
+    if (event.messageType === "user") sentBack = false;
+  });
+  pi.on("agent_before_settle", (event, ctx) => {
+    if (sentBack) return;
+    const message = gateMessage(callsOf(ctx.sessionManager.buildContextEntries()), ctx.cwd ?? process.cwd(), REVIEWER);
+    if (!message) return;
+    sentBack = true;
+    return {
+      entries: [...event.entries, { type: "custom_message", customType: GATE, content: message, display: true }],
+      continue: true,
+    };
+  });
+}
