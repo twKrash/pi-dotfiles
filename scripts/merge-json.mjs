@@ -101,6 +101,10 @@ function tightenPermission(local, repo) {
     if (next.packages.includes('npm:pi-subagents')) {
       next.packages = next.packages.filter((pkg) => pkg !== 'git:github.com/nicobailon/pi-subagents');
     }
+    // The @next tag lagged latest and the shared ~/.context-mode DB outgrew its schema.
+    if (next.packages.includes('npm:context-mode')) {
+      next.packages = next.packages.filter((pkg) => pkg !== 'npm:context-mode@next');
+    }
     if (source.subagents) {
       if (next.subagents !== undefined && (!next.subagents || typeof next.subagents !== 'object' || Array.isArray(next.subagents))) throw new Error(`${targetPath}: subagents must be an object`);
       if (!next.subagents) next.subagents = {};
