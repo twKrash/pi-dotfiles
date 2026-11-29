@@ -32,6 +32,22 @@ JSON
 node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
   <"$TMP/pi-settings.json" >"$TMP/merged-settings.json"
 cmp "$TMP/pi-settings.json" "$TMP/merged-settings.json"
+# Provider profiles supply main-session defaults when no local values exist.
+for profile in claude codex; do
+  node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
+    "$ROOT/agent/providers/$profile.json" </dev/null >"$TMP/$profile-profile-settings.json"
+done
+node - "$ROOT/agent/providers/claude.json" "$ROOT/agent/providers/codex.json" \
+  "$TMP/claude-profile-settings.json" "$TMP/codex-profile-settings.json" <<'NODE'
+const fs = require('fs');
+for (const [profilePath, settingsPath] of [[process.argv[2], process.argv[4]], [process.argv[3], process.argv[5]]]) {
+  const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
+  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  for (const field of ['defaultProvider', 'defaultModel']) {
+    if (settings[field] !== profile[field]) throw new Error(`${field} missing from merged ${profilePath}`);
+  }
+}
+NODE
 
 # Repo permission defaults stay portable: no absolute user-home paths or one machine's checkouts.
 if grep -nE '"(/home/|/Users/|~/code|~/pi")' "$ROOT/agent/permission-system.json"; then exit 1; fi
@@ -130,7 +146,7 @@ fs.writeFileSync(process.argv[4], JSON.stringify({
   rpc: {enabled: false, localNote: 'keep'}, continuationLimits: {automaticTurns: 7}, localOnly: {note: 'keep'}
 }));
 fs.writeFileSync(process.argv[2], JSON.stringify({
-  packages: ['npm:custom-package', 'git:github.com/nicobailon/pi-subagents'], defaultProvider: 'keep-provider', defaultModel: 'keep-model', userSetting: 'keep',
+  packages: ['npm:custom-package', 'git:github.com/nicobailon/pi-subagents', 'npm:context-mode@next'], defaultProvider: 'keep-provider', defaultModel: 'keep-model', userSetting: 'keep',
   subagents: {agentOverrides: {scout: {model: 'local/old', thinking: 'high', tools: ['read', 'grep']}, worker: {tools: ['read', 'edit', 'write'], skills: ['local-skill']}}, defaultSubagentOnlyExtensions: ['/local/ext.js']}
 }));
 fs.writeFileSync(process.argv[3], JSON.stringify({mcpServers: {local: {url: 'http://localhost'}}}));
@@ -259,6 +275,7 @@ if (!s.packages.includes('npm:custom-package')) throw new Error('custom package 
 if (!s.packages.includes('npm:@twkrash/pi-session-inspector')) throw new Error('repo package missing');
 if (!s.packages.includes('npm:@twkrash/pi-headroom')) throw new Error('headroom package missing');
 if (s.packages.includes('git:github.com/nicobailon/pi-subagents')) throw new Error('legacy pi-subagents Git package retained');
+if (s.packages.includes('npm:context-mode@next') || !s.packages.includes('npm:context-mode')) throw new Error('context-mode@next not replaced by npm:context-mode');
 if (s.packages.filter((pkg) => pkg === 'npm:pi-subagents').length !== 1) throw new Error('npm pi-subagents package missing or duplicated');
 if (!s.packages.includes('npm:pi-claude-agent-sdk')) throw new Error('Claude SDK package missing');
 if (s.defaultProvider !== 'keep-provider' || s.defaultModel !== 'keep-model') throw new Error('main model defaults changed');

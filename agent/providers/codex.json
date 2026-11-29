@@ -1,4 +1,6 @@
 {
+  "defaultProvider": "openai",
+  "defaultModel": "gpt-6-luna",
   "subagents": {
     "agentOverrides": {
       "delegate": {
@@ -18,6 +20,10 @@
         "thinking": "high"
       },
       "oracle": {
+        "model": "openai/gpt-6.1-sol",
+        "thinking": "high"
+      },
+      "kapisch-reviewer": {
         "model": "openai/gpt-6.1-sol",
         "thinking": "high"
       }

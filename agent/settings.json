@@ -8,7 +8,7 @@
     "git:github.com/obra/superpowers",
     "npm:@andrewjacop/pi-herdr",
     "npm:@yofriadi/pi-toon",
-    "npm:context-mode@next",
+    "npm:context-mode",
     "git:github.com/DietrichGebert/ponytail",
     "npm:@narumitw/pi-goal",
     "npm:@juicesharp/rpiv-todo",
@@ -48,6 +48,12 @@
         "acceptanceRole": "read-only",
         "inheritSkills": false,
         "skills": ["graphify"]
+      },
+      "kapisch-reviewer": {
+        "thinking": "high",
+        "acceptanceRole": "read-only",
+        "inheritSkills": false,
+        "skills": ["kapisch", "graphify", "ponytail-review", "code-standards"]
       }
     }
   }

@@ -101,6 +101,10 @@ function tightenPermission(local, repo) {
     if (next.packages.includes('npm:pi-subagents')) {
       next.packages = next.packages.filter((pkg) => pkg !== 'git:github.com/nicobailon/pi-subagents');
     }
+    // The @next tag lagged latest and the shared ~/.context-mode DB outgrew its schema.
+    if (next.packages.includes('npm:context-mode')) {
+      next.packages = next.packages.filter((pkg) => pkg !== 'npm:context-mode@next');
+    }
     if (source.subagents) {
       if (next.subagents !== undefined && (!next.subagents || typeof next.subagents !== 'object' || Array.isArray(next.subagents))) throw new Error(`${targetPath}: subagents must be an object`);
       if (!next.subagents) next.subagents = {};
@@ -116,6 +120,10 @@ function tightenPermission(local, repo) {
         if (Array.isArray(values.skills) && Array.isArray(local?.skills)) local.skills = addMissing(local.skills, values.skills);
       }
       mergeDefaults(next.subagents, source.subagents, 'subagents');
+    }
+    // Profiles may set main-session defaults, but existing local choices always win.
+    for (const field of ['defaultProvider', 'defaultModel']) {
+      if (profile[field] !== undefined && next[field] === undefined) next[field] = profile[field];
     }
     const roleOverrides = profile.subagents?.agentOverrides;
     if (roleOverrides !== undefined && (!roleOverrides || typeof roleOverrides !== 'object' || Array.isArray(roleOverrides))) throw new Error(`${profilePath}: subagents.agentOverrides must be an object`);

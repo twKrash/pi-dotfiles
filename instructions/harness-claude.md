@@ -12,10 +12,16 @@ This section only specializes the instructions above for Claude Code.
 
 Use Claude Code subagents for delegated work. A fresh subagent does not see the conversation, so give it the self-contained brief described above.
 
+The independent reviewer in the default flow is a fresh subagent on Opus (Agent tool, `model: opus`). Send an `Explore` subagent (`model: haiku`) only for a broad, separable lookup (for example every caller of X across services); it returns a summary, not raw output.
+
 ## Skills
 
 When the user types `/<name>` for an installed skill, run that skill before anything else. Invoke the Graphify skill as `/graphify`.
 
+## Tool orchestration (Claude Code)
+
+Orchestrate tool calls through context-mode: `ctx_batch_execute` for two or more independent gathering steps, `ctx_execute` for chained steps and for filtering large output, so raw output stays in the sandbox and only the result returns. Use tools directly for a single short call and for file edits.
+
 ## Plugins
 
-Claude Code plugins are shared across machines through pi-dotfiles: `claude/settings.json` lists `extraKnownMarketplaces` and `enabledPlugins`, merged into `~/.claude/settings.json` by `chezmoi apply`. When I ask you to install a plugin or marketplace, install it, then add its marketplace and `enabledPlugins` entry to `claude/settings.json` in chezmoi's source directory and show me the change. Do not commit or push without my approval. Plugins run code: review one before installing it.
+Before installing, enabling or removing a plugin or marketplace, load the `claude-plugins` skill.
