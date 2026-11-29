@@ -87,6 +87,14 @@ Apply these when writing, reviewing, or refactoring production code. A repositor
 - Do not split code mechanically to satisfy line-count targets;
   split only along coherent responsibility boundaries.
 
+## Dependencies and generated files
+
+Do not add, remove, or upgrade dependencies unless required by the task. Prefer existing dependencies and platform capabilities; avoid dependencies for trivial functionality. Do not broadly regenerate lockfiles without need.
+
+Do not manually edit generated files when a source-of-truth file or supported generator exists. Change the source and regenerate only the required derived output.
+
+Avoid broad suppressions such as `any`, `@ts-ignore`, blanket lint disables, ignored exceptions, or disabled security checks unless the underlying condition is intentional and cannot reasonably be expressed more precisely.
+
 ## TypeScript
 
 PEP 8 is Python-only. For TypeScript the formatter and linter decide layout; these rules cover what they do not.

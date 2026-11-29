@@ -54,18 +54,7 @@ Do not store transient task state, guesses, conversation summaries, secrets, or 
 
 Treat user corrections as feedback about how to work: apply them immediately, infer the underlying rule when it is clear, and apply it consistently for the rest of the session without needing the same correction again.
 
-Do not silently turn every correction into permanent memory or policy. When a correction repeats, reflects a stable preference, or forgetting it could cause real harm, propose the narrowest durable mechanism and let the user decide:
-
-- project-specific knowledge: the project's canonical documentation or instructions;
-- reusable personal preferences: global instructions or memory;
-- repeatable procedures: skills;
-- deterministic failure prevention: hooks, tests, or guards.
-
-Do not create duplicate sources of truth; prefer updating an existing rule over adding an overlapping one.
-
-### Static caches
-
-Machine-specific caches of static service metadata are listed by `ai-mem sources`. Before first use, read `ai-mem --help` and the source's `doc`, and access the cache only through `ai-mem`. `put` only into sources that local rules approve for writes.
+Before turning a correction into a durable rule, writing to memory, or using a static cache (`ai-mem`), load the `memory-discipline` skill.
 
 ## Reusable scripts
 
@@ -88,6 +77,14 @@ Give a delegated agent a self-contained brief: objective and expected deliverabl
 Treat delegated output as evidence and work product, not authoritative truth.
 
 Record non-obvious architectural or behavioral decisions, and why important alternatives were rejected, in the project's canonical decision mechanism (such as ADRs) when one exists.
+
+## Default flow for a change
+
+1. Investigate before designing. Start from the code graph when one exists and read only what it points to. Find who else reads or writes the data the change touches and what may already be stored there. For each input, decide whether it should be written at all, and design so that a rerun with unchanged input makes no writes.
+2. Decide and implement in the main session. State each design decision and its reason in the final message.
+3. Before reporting done, review the whole diff against the ticket or spec and the code: run the tests and challenge each decision (right for the stated facts? a simpler or safer option missed? anything required left undecided? for every write, update or delete: should it happen at all, and whose data does it touch?). When the change writes stored or shared data, or spans several modules, a fresh independent reviewer does this review (see the harness addendum for which one); otherwise do it yourself. Fix what you confirm; say why you reject the rest.
+
+Use subagent-driven development only when the investigation shows independent parts that can run in parallel, or work too large for one context; then load the `sdd-flow` skill.
 
 ## Investigation and reasoning
 
@@ -115,21 +112,7 @@ Continue until the requested outcome and its verification are complete, unless b
 
 For substantive implementation, bug fixes, refactors, architectural changes, or review-driven work, provide a final report that makes the completed work independently understandable and verifiable.
 
-### Final report
-
-Include:
-
-1. Findings resolved and implementation decisions.
-2. Complete changed-file inventory.
-3. Verification results and CI status.
-4. Independent reviewer findings, when an independent review was performed or required by the active workflow.
-5. Remaining architectural ambiguities, risks, or unresolved questions, if any.
-6. Final commit SHA, when a commit was created, and a merge recommendation when the task involves merge readiness.
-7. What the user needs to approve, merge, run, or decide.
-
-Omit items that do not apply, except verification and unresolved items, which are always stated. Never invent evidence or perform unnecessary work solely to populate the report.
-
-Do not substitute a reviewer's findings-only response for the parent agent's final report. The parent remains responsible for integrating implementation results, verification evidence, reviewer findings, and the final recommendation.
+Before writing that final report, load the `final-report` skill and follow it.
 
 ## Git discipline
 
@@ -160,25 +143,9 @@ Authorization to merge, deploy, ship, or release does not by itself authorize by
 
 ## Git worktrees
 
-Reuse an existing matching worktree rather than creating duplicates. Verify the resulting worktree and branch before modifying it.
+Before creating, opening or modifying a git worktree, or using Graphify inside one, load the `git-worktrees` skill.
 
-Keep `.worktrees/` developer-local and never put project worktrees in scratch space.
-
-Creating or opening a worktree does not authorize commits, pushes, merges, rebases, or changes to other checkouts.
-
-### Graphify in worktrees
-
-`graphify-out/` is generated and worktree-local.
-
-Before using Graphify, resolve the task's actual target repository and its root (for example, with `pwd` and `git rev-parse --show-toplevel`). Check `graphify-out/` relative to that target root, not the agent's unrelated startup directory or a sibling checkout. Do not report the graph as absent until checking the target checkout.
-
-When working in a Git worktree:
-
-- resolve the current repository root with `git rev-parse --show-toplevel`;
-- use Graphify data generated from that exact worktree;
-- never reuse or symlink `graphify-out/` from another checkout/worktree;
-- if Graphify output is absent or stale (source files or commits newer than `graphify-out/`, or results that disagree with the source), propose building or updating it rather than doing so unprompted;
-- meanwhile, fall back to direct source inspection and explicitly report Graphify as unavailable rather than using stale graph data.
+Before using Graphify, resolve the task's target repository root (`git rev-parse --show-toplevel`). Check `graphify-out/` relative to that target root, not the startup directory or a sibling checkout, and do not report the graph as absent until you have checked there.
 
 ## Scope discipline
 
@@ -201,14 +168,6 @@ Keep local scratch paths, temporary planning artifacts, machine-specific identif
 Prefer canonical project or configuration sources over remembered copies.
 
 Do not bypass configured permission, security, or approval systems.
-
-## Dependencies and generated files
-
-Do not add, remove, or upgrade dependencies unless required by the task. Prefer existing dependencies and platform capabilities; avoid dependencies for trivial functionality. Do not broadly regenerate lockfiles without need.
-
-Do not manually edit generated files when a source-of-truth file or supported generator exists. Change the source and regenerate only the required derived output.
-
-Avoid broad suppressions such as `any`, `@ts-ignore`, blanket lint disables, ignored exceptions, or disabled security checks unless the underlying condition is intentional and cannot reasonably be expressed more precisely.
 
 ## Temporary files and scratch space
 
