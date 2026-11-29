@@ -27,6 +27,37 @@ function git(cwd, args) {
   });
 }
 
+function diffPath(oldHeader, newHeader) {
+  if (newHeader.startsWith("+++ b/")) return newHeader.slice(6).replace(/\t$/, "");
+  if (newHeader === "+++ /dev/null" && oldHeader.startsWith("--- a/")) return oldHeader.slice(6).replace(/\t$/, "");
+  return undefined;
+}
+
+function trackDiff(changes, diff) {
+  let previous = "";
+  let file;
+  for (const line of diff.split("\n")) {
+    if (previous.startsWith("--- ") && line.startsWith("+++ ")) {
+      file = diffPath(previous, line);
+      if (file) changes.set(file, []);
+    } else if (file && line.startsWith("+")) {
+      changes.get(file).push(line.slice(1));
+    }
+    previous = line;
+  }
+}
+
+function trackUntracked(root, changes, pathspec) {
+  for (const rel of git(root, ["ls-files", "--others", "--exclude-standard", "-z", ...pathspec]).split("\0")) {
+    if (!rel) continue;
+    try {
+      changes.set(rel, fs.readFileSync(path.join(root, rel), "utf8").split("\n"));
+    } catch {
+      changes.set(rel, []);
+    }
+  }
+}
+
 // Added lines per changed code file (tracked against HEAD, plus untracked), paths relative to the repo root.
 export function changedCode(cwd) {
   const changes = new Map();
@@ -44,26 +75,8 @@ export function changedCode(cwd) {
   }
   const pathspec = ["--", ...CODE_EXT.map((ext) => `*.${ext}`)];
   try {
-    let previous = "";
-    let file;
-    for (const line of git(root, ["diff", base, "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", ...pathspec]).split("\n")) {
-      // A `+++` line is a file header only right after the `---` header.
-      if (previous.startsWith("--- ") && line.startsWith("+++ ")) {
-        file = line.startsWith("+++ b/") ? line.slice(6).replace(/\t$/, "") : undefined;
-        if (file) changes.set(file, []);
-      } else if (file && line.startsWith("+")) {
-        changes.get(file).push(line.slice(1));
-      }
-      previous = line;
-    }
-    for (const rel of git(root, ["ls-files", "--others", "--exclude-standard", "-z", ...pathspec]).split("\0")) {
-      if (!rel) continue;
-      try {
-        changes.set(rel, fs.readFileSync(path.join(root, rel), "utf8").split("\n"));
-      } catch {
-        changes.set(rel, []);
-      }
-    }
+    trackDiff(changes, git(root, ["diff", base, "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", ...pathspec]));
+    trackUntracked(root, changes, pathspec);
   } catch {
     return new Map();
   }
@@ -91,13 +104,13 @@ function isReview(call) {
 
 // The current turn (since the last user prompt): whether it edited files, whether a review ran after its
 // first edit (fixes made after the review are expected), and whether the gate already sent it back. `calls` is [{kind: "prompt" | "gate"} |
-// {kind: "tool", name, input}] in session order.
+// {kind: "tool", name, input, completed, isError}] in session order.
 export function turnState(calls) {
   const turn = calls.slice(calls.findLastIndex((call) => call.kind === "prompt") + 1);
   const firstEdit = turn.findIndex((call) => call.kind === "tool" && isEdit(call));
   return {
     edited: firstEdit >= 0,
-    reviewed: turn.slice(firstEdit + 1).some((call) => call.kind === "tool" && isReview(call)),
+    reviewed: turn.slice(firstEdit + 1).some((call) => call.kind === "tool" && call.completed && !call.isError && isReview(call)),
     sentBack: turn.some((call) => call.kind === "gate"),
   };
 }

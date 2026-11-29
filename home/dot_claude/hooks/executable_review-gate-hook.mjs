@@ -16,8 +16,28 @@ function isPrompt(entry) {
   return Array.isArray(content) && !content.some((block) => block.type === "tool_result");
 }
 
+function recordToolResults(entry, toolCalls) {
+  if (entry.type !== "user" || !Array.isArray(entry.message?.content)) return;
+  for (const block of entry.message.content) {
+    if (block.type !== "tool_result") continue;
+    const call = toolCalls.get(block.tool_use_id);
+    if (call) Object.assign(call, { completed: true, isError: block.is_error === true });
+  }
+}
+
+function recordToolCalls(entry, calls, toolCalls) {
+  if (entry.type !== "assistant" || entry.isSidechain || !Array.isArray(entry.message?.content)) return;
+  for (const block of entry.message.content) {
+    if (block.type !== "tool_use") continue;
+    const call = { kind: "tool", name: block.name, input: block.input, completed: false };
+    calls.push(call);
+    if (block.id) toolCalls.set(block.id, call);
+  }
+}
+
 export function callsOf(lines) {
   const calls = [];
+  const toolCalls = new Map();
   for (const line of lines) {
     let entry;
     try {
@@ -26,10 +46,8 @@ export function callsOf(lines) {
       continue;
     }
     if (isPrompt(entry)) calls.push({ kind: "prompt" });
-    if (entry.type !== "assistant" || entry.isSidechain || !Array.isArray(entry.message?.content)) continue;
-    for (const block of entry.message.content) {
-      if (block.type === "tool_use") calls.push({ kind: "tool", name: block.name, input: block.input });
-    }
+    recordToolResults(entry, toolCalls);
+    recordToolCalls(entry, calls, toolCalls);
   }
   return calls;
 }

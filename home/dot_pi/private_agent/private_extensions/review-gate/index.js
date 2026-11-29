@@ -13,13 +13,22 @@ const BARE_SKILL = /^<skill name=[\s\S]*<\/skill>\s*$/;
 // Session entries as gate calls.
 export function callsOf(entries) {
   const calls = [];
+  const toolCalls = new Map();
   for (const entry of entries) {
     if (entry.type === "custom_message" && entry.customType === GATE) calls.push({ kind: "gate" });
     const message = entry.type === "message" ? entry.message : undefined;
+    if (message?.role === "toolResult") {
+      const call = toolCalls.get(message.toolCallId);
+      if (call) Object.assign(call, { completed: true, isError: message.isError });
+      continue;
+    }
     if (message?.role === "user" && !BARE_SKILL.test(textOf(message.content))) calls.push({ kind: "prompt" });
     if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
     for (const block of message.content) {
-      if (block.type === "toolCall") calls.push({ kind: "tool", name: block.name, input: block.arguments });
+      if (block.type !== "toolCall") continue;
+      const call = { kind: "tool", name: block.name, input: block.arguments, completed: false };
+      calls.push(call);
+      if (block.id) toolCalls.set(block.id, call);
     }
   }
   return calls;
@@ -34,7 +43,7 @@ export default function (pi) {
   });
   pi.on("agent_before_settle", (event, ctx) => {
     if (sentBack) return;
-    const message = gateMessage(callsOf(ctx.sessionManager.buildContextEntries()), ctx.cwd ?? process.cwd(), REVIEWER);
+    const message = gateMessage(callsOf(ctx.sessionManager.getBranch()), ctx.cwd ?? process.cwd(), REVIEWER);
     if (!message) return;
     sentBack = true;
     return {
