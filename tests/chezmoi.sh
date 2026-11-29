@@ -32,6 +32,22 @@ JSON
 node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
   <"$TMP/pi-settings.json" >"$TMP/merged-settings.json"
 cmp "$TMP/pi-settings.json" "$TMP/merged-settings.json"
+# Provider profiles supply main-session defaults when no local values exist.
+for profile in claude codex; do
+  node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
+    "$ROOT/agent/providers/$profile.json" </dev/null >"$TMP/$profile-profile-settings.json"
+done
+node - "$ROOT/agent/providers/claude.json" "$ROOT/agent/providers/codex.json" \
+  "$TMP/claude-profile-settings.json" "$TMP/codex-profile-settings.json" <<'NODE'
+const fs = require('fs');
+for (const [profilePath, settingsPath] of [[process.argv[2], process.argv[4]], [process.argv[3], process.argv[5]]]) {
+  const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
+  const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  for (const field of ['defaultProvider', 'defaultModel']) {
+    if (settings[field] !== profile[field]) throw new Error(`${field} missing from merged ${profilePath}`);
+  }
+}
+NODE
 
 # Repo permission defaults stay portable: no absolute user-home paths or one machine's checkouts.
 if grep -nE '"(/home/|/Users/|~/code|~/pi")' "$ROOT/agent/permission-system.json"; then exit 1; fi

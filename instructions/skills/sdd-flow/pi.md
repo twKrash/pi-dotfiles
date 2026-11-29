@@ -5,7 +5,7 @@ description: Subagent-driven development in Pi - spec, plan, pre-implementation 
 
 # Subagent-driven development (Pi)
 
-The main session runs on the provider profile's strongest model, keeps the context and the decisions, and:
+Before starting, confirm the main session is using the provider profile's strongest model. If not, ask the user to switch models and pause. Then keep the context and the decisions, and:
 
 1. writes the spec and plan with superpowers (brainstorming, writing-plans), each decision with its reason;
 2. has the independent reviewer (see the Pi addendum) challenge the decisions against the ticket or spec before implementation, and revises the plan;

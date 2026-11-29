@@ -121,6 +121,10 @@ function tightenPermission(local, repo) {
       }
       mergeDefaults(next.subagents, source.subagents, 'subagents');
     }
+    // Profiles may set main-session defaults, but existing local choices always win.
+    for (const field of ['defaultProvider', 'defaultModel']) {
+      if (profile[field] !== undefined && next[field] === undefined) next[field] = profile[field];
+    }
     const roleOverrides = profile.subagents?.agentOverrides;
     if (roleOverrides !== undefined && (!roleOverrides || typeof roleOverrides !== 'object' || Array.isArray(roleOverrides))) throw new Error(`${profilePath}: subagents.agentOverrides must be an object`);
     if (roleOverrides) {
