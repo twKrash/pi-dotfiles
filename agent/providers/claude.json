@@ -2,6 +2,8 @@
   "packages": [
     "npm:pi-claude-agent-sdk"
   ],
+  "defaultProvider": "claude-bridge",
+  "defaultModel": "claude-sonnet-5-5",
   "subagents": {
     "agentOverrides": {
       "delegate": {
@@ -21,6 +23,10 @@
         "thinking": "medium"
       },
       "oracle": {
+        "model": "claude-bridge/claude-opus-5-5",
+        "thinking": "high"
+      },
+      "kapisch-reviewer": {
         "model": "claude-bridge/claude-opus-5-5",
         "thinking": "high"
       }

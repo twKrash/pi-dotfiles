@@ -48,6 +48,12 @@
         "acceptanceRole": "read-only",
         "inheritSkills": false,
         "skills": ["graphify"]
+      },
+      "kapisch-reviewer": {
+        "thinking": "high",
+        "acceptanceRole": "read-only",
+        "inheritSkills": false,
+        "skills": ["kapisch", "graphify", "ponytail-review", "code-standards"]
       }
     }
   }
