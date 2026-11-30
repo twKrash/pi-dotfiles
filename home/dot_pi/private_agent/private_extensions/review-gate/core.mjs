@@ -3,6 +3,7 @@
 // reviewer check the diff before it finishes. Every check fails open: no repo, no gate.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const CODE_EXT = "py pyi ts tsx mts cts js jsx mjs cjs go rs java kt scala cs rb php swift c h cc cpp hpp sql sh tf vue svelte".split(" ");
@@ -19,12 +20,66 @@ const DELEGATE_TOOLS = new Set(["Agent", "Task", "subagent"]);
 const REVIEW = /review/i;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-function git(cwd, args) {
+function git(cwd, args, env) {
   return execFileSync("git", ["-C", cwd, "-c", "core.quotePath=false", ...args], {
     encoding: "utf8",
+    env: env ?? process.env,
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   });
+}
+
+// The tree of the whole working copy (tracked changes and untracked files, minus ignored ones), built in a
+// copy of the repo's index, so the index and refs stay untouched and unchanged files are not re-hashed; its blobs
+// land in the object store as unreferenced objects that git gc removes. Env files (`*.env`, `.env.*`) are left out before hashing, so their contents never reach the object store.
+// Undefined outside a git repo.
+export function snapshotTree(cwd) {
+  let dir;
+  try {
+    const root = git(cwd, ["rev-parse", "--show-toplevel"]).trim();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-gate-"));
+    const index = path.join(dir, "index");
+    try {
+      fs.copyFileSync(git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).trim(), index);
+    } catch {
+      // no index yet: start empty
+    }
+    const env = { ...process.env, GIT_INDEX_FILE: index };
+    git(root, ["add", "-A", "--", ".", ":(exclude,glob)**/*.env", ":(exclude,glob)**/.env.*"], env);
+    return git(root, ["write-tree"], env).trim();
+  } catch {
+    return undefined;
+  } finally {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// A recorded review that can stand for this work: its tree exists in this repo, and the working copy was not
+// clean (equal to HEAD) when it ran, so it reviewed changes rather than, say, an unrelated PR.
+function usableReview(cwd, tree) {
+  if (!tree) return false;
+  try {
+    git(cwd, ["cat-file", "-e", `${tree}^{tree}`]);
+    let head;
+    try {
+      head = git(cwd, ["rev-parse", "HEAD^{tree}"]).trim();
+    } catch {
+      head = EMPTY_TREE;
+    }
+    return tree !== head;
+  } catch {
+    return false;
+  }
+}
+
+// Whether code files differ between two trees, anywhere in the repo (`:(top)`: not just under `cwd`).
+function codeChanged(cwd, from, to) {
+  try {
+    git(cwd, ["diff", "--quiet", from, to, "--", ...CODE_EXT.map((ext) => `:(top)*.${ext}`)]);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 function diffPath(oldHeader, newHeader) {
@@ -95,7 +150,7 @@ function isEdit(call) {
 }
 
 // A delegation to a reviewer: the agent or subagent type, or the task's short description, names a review.
-function isReview(call) {
+export function isReview(call) {
   if (!DELEGATE_TOOLS.has(call.name)) return false;
   const input = call.input ?? {};
   const names = [input.agent, input.subagent_type, input.description, ...(input.tasks ?? []).map((task) => task?.agent)];
@@ -115,13 +170,32 @@ export function turnState(calls) {
   };
 }
 
-// The message that sends the agent back, or undefined when no review is required.
-export function gateMessage(calls, cwd, reviewer) {
+const FIX_RULE =
+  "Fix each confirmed defect with the smallest change that removes it; do not restructure or add abstractions, " +
+  "options or rules because of a review. A finding that would need a redesign goes into your final message as an " +
+  "open question, not into the code. Say why you reject the rest.";
+
+// The message that sends the agent back, or undefined when no review is required. `lastReview` is the
+// snapshotTree() taken when the previous reviewer started in this session: after it, only the changes since
+// that review are reviewed, and nothing is asked when the working copy has not changed since.
+export function gateMessage(calls, cwd, reviewer, lastReview) {
   const { edited, reviewed, sentBack } = turnState(calls);
   if (!edited || reviewed || sentBack || !needsReview(changedCode(cwd))) return undefined;
+  const now = usableReview(cwd, lastReview) && snapshotTree(cwd);
+  if (now && !codeChanged(cwd, lastReview, now)) return undefined;
+  if (now) {
+    return (
+      "Review gate: a full review already ran, and you changed code since. Before you report done, have " +
+      `${reviewer} check only the changes since that review (\`git diff ${lastReview} ${now}\`) against the request ` +
+      "behind them and the code. Pass it the earlier findings so it can check each fix, and ask whether any change " +
+      "breaks something or adds code nothing asked for. Ask it to give each finding the smallest fix (or what to " +
+      `remove) and to mark it local or design. ${FIX_RULE}`
+    );
+  }
   return (
     "Review gate: your diff changes code that writes data, or code in several directories, and no independent " +
     `review ran since you started editing. Before you report done, have ${reviewer} review the whole diff ` +
-    "against the ticket or spec and the code, fix what you confirm, and say why you reject the rest."
+    "against the ticket or spec and the code. Ask it to give each finding the smallest fix (or what to remove) " +
+    `and to mark it local or design. ${FIX_RULE}`
   );
 }

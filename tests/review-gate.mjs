@@ -172,6 +172,175 @@ try {
   fs.mkdirSync(broken);
   fs.copyFileSync(path.join(hookDir, 'review-gate-hook.mjs'), path.join(broken, 'review-gate-hook.mjs'));
   assert.equal(stop(edited, {}, broken), undefined, 'CC: a missing core module fails open without an error');
+  assert.match(stop(edited).reason, /smallest change that removes it/, 'CC: the reason carries the fix rule');
+
+  // Incremental review: after a reviewer started, a later gate asks only for the changes since it.
+  const { snapshotTree } = await import(pathToFileURL(path.join(EXT, 'core.mjs')).href);
+  const incremental = repo('incremental');
+  change(incremental, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  const reviewedTree = snapshotTree(incremental);
+  assert.match(reviewedTree ?? '', /^[0-9a-f]{40}$/, 'a snapshot is a tree id');
+  const untouchedIndex = execFileSync('git', ['-C', incremental, 'status', '--porcelain'], { encoding: 'utf8' });
+  assert.match(untouchedIndex, /^ M pkg\/sync\.py/m, 'the snapshot leaves the repo index untouched');
+  const later = [prompt, edit];
+  assert.equal(gateMessage(later, incremental, 'R', reviewedTree), undefined, 'nothing changed since the review: no gate');
+  change(incremental, 'pkg/extra.py', 'def more(db):\n    db.save(2)\n');
+  const delta = gateMessage(later, incremental, 'R', reviewedTree) ?? '';
+  assert.match(delta, new RegExp(`check only the changes since that review \\(\`git diff ${reviewedTree} [0-9a-f]{40}\`\\)`),
+    'a change after the review asks for a review of the changes since');
+  assert.match(gateMessage(later, incremental, 'R') ?? '', /review the whole diff/, 'without an earlier review the whole diff is reviewed');
+  change(incremental, 'README.md', 'docs only\n');
+  const codeTree = snapshotTree(incremental);
+  change(incremental, 'NOTES.md', 'more docs\n');
+  assert.equal(gateMessage(later, incremental, 'R', codeTree), undefined, 'only non-code files changed since the review: no gate');
+  const cleanTree = execFileSync('git', ['-C', incremental, 'rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+  assert.match(gateMessage(later, incremental, 'R', cleanTree) ?? '', /review the whole diff/,
+    'a review recorded on a clean tree (before any edit) does not make the first review incremental');
+  assert.match(gateMessage(later, incremental, 'R', '0123456789abcdef0123456789abcdef01234567') ?? '', /review the whole diff/,
+    'a snapshot from another repo is ignored');
+  const fresh2 = repo('fresh2', { commit: false });
+  change(fresh2, 'pkg/sync.py', 'def run(db):\n    db.save(1)\n');
+  assert.match(snapshotTree(fresh2) ?? '', /^[0-9a-f]{40}$/, 'a repo without a HEAD commit can be snapshotted');
+
+  // A snapshot never stores env files, which the permission policy denies; normal files stay in it.
+  const secrets = repo('secrets');
+  change(secrets, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  change(secrets, '.env', 'TOKEN=synthetic-secret-1\n');
+  change(secrets, 'pkg/prod.env', 'TOKEN=synthetic-secret-2\n');
+  change(secrets, 'pkg/.env.local', 'TOKEN=synthetic-secret-3\n');
+  const secretTree = snapshotTree(secrets);
+  const files = execFileSync('git', ['-C', secrets, 'ls-tree', '-r', '--name-only', secretTree], { encoding: 'utf8' });
+  assert.match(files, /^pkg\/sync\.py$/m, 'a snapshot keeps code files');
+  assert.doesNotMatch(files, /env/, 'a snapshot leaves env files out of the tree');
+  for (const n of [1, 2, 3]) {
+    const blob = execFileSync('git', ['-C', secrets, 'hash-object', '--stdin'], { input: `TOKEN=synthetic-secret-${n}\n`, encoding: 'utf8' }).trim();
+    assert.throws(() => execFileSync('git', ['-C', secrets, 'cat-file', '-e', blob], { stdio: 'ignore' }), 'an env file is never written to the object store');
+  }
+
+  // Run from a subdirectory, a change elsewhere in the repo still counts as a change since the review.
+  const nested = repo('nested');
+  change(nested, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  const nestedTree = snapshotTree(nested);
+  assert.equal(gateMessage(later, path.join(nested, 'pkg'), 'R', nestedTree), undefined, 'nested cwd: nothing changed, no gate');
+  change(nested, 'other/b.py', 'def b(db):\n    db.save(2)\n');
+  assert.match(gateMessage(later, path.join(nested, 'pkg'), 'R', nestedTree) ?? '', /check only the changes since that review/,
+    'nested cwd: a change outside the cwd asks for an incremental review');
+
+  // Pi records the snapshot when the main agent starts a reviewer and counts it once that call succeeds.
+  const piRepo = repo('pi-incremental');
+  change(piRepo, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  const piHandlers = {};
+  extension({ on: (name, fn) => { piHandlers[name] = fn; } });
+  const piMsg = (role, content) => ({ type: 'message', message: { role, content } });
+  const piCtx = { cwd: piRepo, sessionManager: { getBranch: () => [piMsg('user', 'fix the docstring'),
+    piMsg('assistant', [{ type: 'toolCall', id: 'e', name: 'edit', arguments: { path: 'pkg/sync.py' } }])] } };
+  const piReview = (id, isError) => {
+    piHandlers.tool_call({ toolCallId: id, toolName: 'subagent', input: { agent: 'kapisch-reviewer' } }, piCtx);
+    piHandlers.tool_result({ toolCallId: id, toolName: 'subagent', isError });
+  };
+  piReview('r1', true);
+  piHandlers.before_agent_start({ messageType: 'user' });
+  assert.match(piHandlers.agent_before_settle({ entries: [] }, piCtx)?.entries[0].content ?? '', /review the whole diff/,
+    'Pi: a failed reviewer call does not count as a review');
+  piReview('r2', false);
+  piHandlers.before_agent_start({ messageType: 'user' });
+  assert.equal(piHandlers.agent_before_settle({ entries: [] }, piCtx), undefined, 'Pi: no change since a successful review, no gate');
+  change(piRepo, 'pkg/more.py', 'def more(db):\n    db.save(1)\n');
+  assert.match(piHandlers.agent_before_settle({ entries: [] }, piCtx)?.entries[0].content ?? '', /check only the changes since that review/,
+    'Pi: a change after the review asks for an incremental review');
+
+  // Pi: an async launch is only a receipt; the review counts when its completion notice says it completed.
+  const asyncRepo = repo('pi-async');
+  change(asyncRepo, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  const asyncHandlers = {};
+  extension({ on: (name, fn) => { asyncHandlers[name] = fn; } });
+  const asyncCtx = { ...piCtx, cwd: asyncRepo };
+  const asyncGate = () => {
+    asyncHandlers.before_agent_start({ messageType: 'user' });
+    return asyncHandlers.agent_before_settle({ entries: [] }, asyncCtx);
+  };
+  const asyncReview = (id) => {
+    asyncHandlers.tool_call({ toolCallId: id, toolName: 'subagent', input: { agent: 'kapisch-reviewer' } }, asyncCtx);
+    asyncHandlers.tool_result({ toolCallId: id, toolName: 'subagent', isError: false, details: { asyncId: `run-${id}`, results: [] } });
+  };
+  const notice = (runId, status) => asyncHandlers.message_end({ message: { role: 'custom', customType: 'subagent-notify',
+    details: { runs: [{ runId, status }] } } });
+  asyncReview('a1');
+  assert.match(asyncGate()?.entries[0].content ?? '', /review the whole diff/, 'Pi: an async launch receipt is not a finished review');
+  notice('run-a1', 'failed');
+  assert.match(asyncGate()?.entries[0].content ?? '', /review the whole diff/, 'Pi: a failed async review does not count');
+  asyncReview('a2');
+  notice('run-other', 'completed');
+  assert.match(asyncGate()?.entries[0].content ?? '', /review the whole diff/, 'Pi: another run\'s notice does not count');
+  notice('run-a2', 'completed');
+  assert.equal(asyncGate(), undefined, 'Pi: a completed async review counts, nothing changed since');
+  // A detached or paused foreground run returns a normal result without `asyncId`; it counts only on completion.
+  const detachedRepo = repo('pi-detached');
+  change(detachedRepo, 'pkg/sync.py', 'def run(client):\n    client.create_warranty_term(1)\n');
+  const detachedHandlers = {};
+  extension({ on: (name, fn) => { detachedHandlers[name] = fn; } });
+  const detachedCtx = { ...piCtx, cwd: detachedRepo };
+  const detachedGate = () => {
+    detachedHandlers.before_agent_start({ messageType: 'user' });
+    return detachedHandlers.agent_before_settle({ entries: [] }, detachedCtx);
+  };
+  detachedHandlers.tool_call({ toolCallId: 'd1', toolName: 'subagent', input: { agent: 'kapisch-reviewer' } }, detachedCtx);
+  detachedHandlers.tool_result({ toolCallId: 'd1', toolName: 'subagent', isError: false,
+    details: { runId: 'fg-1', results: [{ detached: true, exitCode: -2 }] } });
+  assert.match(detachedGate()?.entries[0].content ?? '', /review the whole diff/, 'Pi: a detached run is not a finished review');
+  detachedHandlers.message_end({ message: { role: 'custom', customType: 'subagent-notify', details: { runs: [{ runId: 'fg-1', status: 'completed' }] } } });
+  assert.equal(detachedGate(), undefined, 'Pi: a detached run counts once its notice says completed');
+
+  // CC: PreToolUse snapshots a reviewer's start, PostToolUse (success only) makes it the last review. HOME is a
+  // temp dir, so the snapshots never touch the real ~/.claude.
+  const fakeHome = path.join(TMP, 'home');
+  const hookEnv = { ...process.env, HOME: fakeHome };
+  const session = 'test-session-1';
+  const toolHook = (phase, extra) => spawnSync('node', [path.join(hookDir, 'review-gate-hook.mjs'), phase], {
+    env: hookEnv, encoding: 'utf8',
+    input: JSON.stringify({ session_id: session, tool_use_id: 'toolu_A', cwd: writes, tool_name: 'Agent',
+      tool_input: { description: 'Opus review of the diff', model: 'opus', prompt: 'check' }, ...extra }) });
+  const snapDir = path.join(fakeHome, '.claude', 'review-gate');
+  const tree = path.join(snapDir, `${session}.tree`);
+  const stopAs = (extra) => {
+    fs.writeFileSync(transcript, edited.join('\n'));
+    const run = spawnSync('node', [path.join(hookDir, 'review-gate-hook.mjs')], { env: hookEnv, encoding: 'utf8',
+      input: JSON.stringify({ transcript_path: transcript, cwd: writes, stop_hook_active: false, session_id: session, ...extra }) });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout ? JSON.parse(run.stdout) : undefined;
+  };
+  assert.equal(toolHook('pre-tool', { agent_id: 'sub-1' }).status, 0);
+  assert.equal(fs.existsSync(snapDir), false, 'CC: a reviewer started inside a subagent records nothing');
+  assert.equal(toolHook('pre-tool', { tool_input: { subagent_type: 'Explore', prompt: 'find x' } }).status, 0);
+  assert.equal(fs.existsSync(snapDir), false, 'CC: a non-review delegation records nothing');
+  assert.equal(toolHook('pre-tool', {}).status, 0);
+  assert.equal(fs.existsSync(tree), false, 'CC: a started reviewer is pending, not yet the last review');
+  assert.match(stopAs({})?.reason ?? '', /review the whole diff/, 'CC: a pending (unfinished or failed) review does not count');
+  assert.equal(toolHook('post-tool', {}).status, 0);
+  assert.match(fs.readFileSync(tree, 'utf8'), /^[0-9a-f]{40}$/, 'CC: a successful reviewer call becomes the last review');
+  assert.equal((fs.statSync(snapDir).mode & 0o777).toString(8), '700', 'CC: the snapshot directory is private');
+  assert.equal(stopAs({}), undefined, 'CC: no change since the recorded review, no block');
+  change(writes, 'pkg/later.py', 'def later(db):\n    db.save(3)\n');
+  assert.match(stopAs({})?.reason ?? '', /check only the changes since that review/,
+    'CC: a change after the recorded review asks for an incremental review');
+  // Overlapping reviewers: a completion promotes its own start snapshot, never another call's.
+  const pendingOf = (id) => path.join(snapDir, `${session}.${id}.pending`);
+  change(writes, 'pkg/a.py', 'def a(db):\n    db.save(4)\n');
+  assert.equal(toolHook('pre-tool', { tool_use_id: 'toolu_B1' }).status, 0);
+  const snapshotB1 = fs.readFileSync(pendingOf('toolu_B1'), 'utf8');
+  change(writes, 'pkg/b.py', 'def b(db):\n    db.save(5)\n');
+  assert.equal(toolHook('pre-tool', { tool_use_id: 'toolu_B2' }).status, 0);
+  assert.notEqual(fs.readFileSync(pendingOf('toolu_B2'), 'utf8'), snapshotB1, 'each reviewer call keeps its own snapshot');
+  assert.equal(toolHook('post-tool', { tool_use_id: 'toolu_B1' }).status, 0);
+  assert.equal(fs.readFileSync(tree, 'utf8'), snapshotB1, 'CC: a completion promotes its own call\'s snapshot');
+  assert.equal(fs.existsSync(pendingOf('toolu_B2')), true, 'CC: another call\'s pending snapshot is untouched');
+  const background = { description: 'Opus review of the diff', model: 'opus', prompt: 'check', run_in_background: true };
+  assert.equal(toolHook('pre-tool', { tool_use_id: 'toolu_BG', tool_input: background }).status, 0);
+  assert.equal(fs.existsSync(pendingOf('toolu_BG')), false, 'CC: a background reviewer launch records nothing');
+  assert.equal(toolHook('pre-tool', { tool_use_id: '../escape' }).status, 0);
+  assert.equal(fs.existsSync(path.join(snapDir, `${session}.../escape.pending`)), false, 'CC: a malformed tool id writes nothing');
+  assert.equal(toolHook('pre-tool', { session_id: '../escape' }).status, 0);
+  assert.equal(fs.existsSync(path.join(fakeHome, '.claude', 'escape.pending')), false, 'CC: a malformed session id writes nothing');
   console.log('review-gate tests passed');
 } finally {
   fs.rmSync(TMP, { recursive: true, force: true });
