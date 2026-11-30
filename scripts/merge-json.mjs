@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 
 const [kind, sourcePath, profilePath] = process.argv.slice(2);
-if (!['settings', 'mcp', 'pi-goal', 'claude', 'permission'].includes(kind) || !sourcePath) {
-  console.error('usage: merge-json.mjs settings|mcp|pi-goal|claude|permission SOURCE [PROFILE] <current.json >merged.json');
+if (!['settings', 'mcp', 'pi-goal', 'pi-lens', 'claude', 'permission'].includes(kind) || !sourcePath) {
+  console.error('usage: merge-json.mjs settings|mcp|pi-goal|pi-lens|claude|permission SOURCE [PROFILE] <current.json >merged.json');
   process.exit(2);
 }
 const targetPath = 'current file';
@@ -171,8 +171,9 @@ function tightenPermission(local, repo) {
         if (!group.hooks.some((hook) => present.has(key(group, hook)))) next.hooks[event].push(group);
       }
     }
-  } else if (kind === 'pi-goal') {
-    // Enforce repo keys (rpc.enabled) and keep every other local setting and unknown field.
+  } else if (kind === 'pi-goal' || kind === 'pi-lens') {
+    // Enforce repo keys (pi-goal rpc.enabled, pi-lens contextInjection.enabled) and keep every other local setting
+    // and unknown field.
     for (const [key, value] of Object.entries(source)) {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         if (next[key] !== undefined && (!next[key] || typeof next[key] !== 'object' || Array.isArray(next[key]))) {
