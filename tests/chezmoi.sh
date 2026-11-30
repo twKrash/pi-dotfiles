@@ -140,6 +140,9 @@ printf '%s\n' '{"permissions":{"allow":["Read(/x)"]},"enabledPlugins":{"local@mi
 printf '%s\n' '{"piInfrastructureReadPaths":["/local/infra"],"permission":{"*":"deny","bash":{"my-local-cmd":"allow"}}}' >"$H/.pi/agent/extensions/pi-permission-system/config.json"
 printf '%s\n' 'linked rules' >"$TMP/hybrid/linked.md"
 ln -s "$TMP/hybrid/linked.md" "$H/.pi/agent/AGENTS.md"
+# A local pi-lens config with injection on: the merge turns injection off and keeps the other settings.
+mkdir -p "$H/.pi-lens"
+printf '%s\n' '{"contextInjection":{"enabled":true,"retain":true},"lsp":{"enabled":false}}' >"$H/.pi-lens/config.json"
 node - "$H/.pi/agent/settings.json" "$H/.pi/agent/mcp.json" "$H/.pi/agent/pi-goal.json" <<'NODE'
 const fs = require('fs');
 fs.writeFileSync(process.argv[4], JSON.stringify({
@@ -257,6 +260,7 @@ if grep -qE 'PI_SESSION_ID|ACTIVE\.md|\.pi/tmp/handoffs' "$H/.pi/agent/AGENTS.md
 grep -Fq 'Check `graphify-out/` relative to that target root' "$H/.pi/agent/AGENTS.md"
 if grep -q 'pi-subagents\|codemode\|Pi permission\|rm -rf' "$H/.claude/CLAUDE.md"; then exit 1; fi
 test ! -e "$H/.pi/agent/APPEND_SYSTEM.md"
+node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (c.contextInjection.enabled !== false || c.contextInjection.retain !== true || c.lsp.enabled !== false) throw new Error("pi-lens config not merged: " + JSON.stringify(c));' "$H/.pi-lens/config.json"
 test ! -e "$H/.codex"
 # JSON is merged, not replaced: repo defaults and the Claude profile are added, local values kept.
 node - "$H/.pi/agent/settings.json" "$H/.pi/agent/mcp.json" "$H/.pi/agent/pi-goal.json" <<'NODE'
@@ -386,6 +390,8 @@ cz home apply
 # Without the claude harness nothing is registered.
 test "$(wc -l <"$STUB_ADDED")" -eq 1
 C="$TMP/home/home"
+# A Pi machine without a pi-lens config gets one with injection off.
+node -e 'const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (c.contextInjection?.enabled !== false) throw new Error("pi-lens config not created");' "$C/.pi-lens/config.json"
 cmp "$ROOT/home/dot_config/private_ai-memory/create_empty_MEMORY.md" "$C/.config/ai-memory/MEMORY.md"
 expected_instructions codex "$TMP/home/local.md" >"$TMP/expected-codex.md"
 cmp "$TMP/expected-codex.md" "$C/.codex/AGENTS.md"
@@ -465,6 +471,7 @@ cz claude-only apply
 O="$TMP/claude-only/home"
 test -f "$O/.claude/CLAUDE.md"
 test ! -e "$O/.pi"
+test ! -e "$O/.pi-lens"
 test ! -e "$O/.local/bin/prompt-opt"
 test ! -e "$O/ai"
 

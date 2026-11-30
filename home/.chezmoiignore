@@ -1,6 +1,7 @@
 {{- /* Only install the files of the harnesses selected in `chezmoi init`. */ -}}
 {{- if not (has "pi" .harnesses) }}
 .pi/**
+.pi-lens/**
 .local/bin/prompt-opt
 .local/bin/prompt-opt-history.mjs
 ai/**
