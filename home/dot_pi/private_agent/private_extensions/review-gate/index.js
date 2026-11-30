@@ -1,6 +1,6 @@
 // Before the main agent settles, send it back once per prompt to start the independent reviewer when its diff
 // requires one (see core.mjs). pi-subagents children are skipped: a reviewer must not be told to start a reviewer.
-import { gateMessage } from "./core.mjs";
+import { gateMessage, isReview, snapshotTree } from "./core.mjs";
 
 const REVIEWER = "a fresh, read-only `kapisch-reviewer` subagent (`reviewer` when kapisch is not installed)";
 const GATE = "review-gate";
@@ -38,12 +38,27 @@ export default function (pi) {
   if (process.env.PI_SUBAGENT_CHILD) return;
   // Backs up the session check in callsOf, in case the gate's entry is not part of the context entries.
   let sentBack = false;
+  // The working copy when the last reviewer started: later gates ask only for a review of what changed since.
+  // It counts only once that reviewer call succeeds; the snapshot is still taken at its start, so edits made
+  // during an async review land in the next delta.
+  let lastReview;
+  const pending = new Map();
+  pi.on("tool_call", (event, ctx) => {
+    if (!isReview({ name: event.toolName, input: event.input })) return;
+    const tree = snapshotTree(ctx.cwd ?? process.cwd());
+    if (tree) pending.set(event.toolCallId, tree);
+  });
+  pi.on("tool_result", (event) => {
+    const tree = pending.get(event.toolCallId);
+    pending.delete(event.toolCallId);
+    if (tree && !event.isError) lastReview = tree;
+  });
   pi.on("before_agent_start", (event) => {
     if (event.messageType === "user") sentBack = false;
   });
   pi.on("agent_before_settle", (event, ctx) => {
     if (sentBack) return;
-    const message = gateMessage(callsOf(ctx.sessionManager.getBranch()), ctx.cwd ?? process.cwd(), REVIEWER);
+    const message = gateMessage(callsOf(ctx.sessionManager.getBranch()), ctx.cwd ?? process.cwd(), REVIEWER, lastReview);
     if (!message) return;
     sentBack = true;
     return {

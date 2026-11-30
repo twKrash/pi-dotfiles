@@ -54,6 +54,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/hooks/review-gate-hook.mjs\" pre-tool",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -63,6 +73,16 @@
           {
             "type": "command",
             "command": "node \"$HOME/.claude/hooks/code-gates-hook.mjs\" post-edit",
+            "timeout": 30
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$HOME/.claude/hooks/review-gate-hook.mjs\" post-tool",
             "timeout": 30
           }
         ]
