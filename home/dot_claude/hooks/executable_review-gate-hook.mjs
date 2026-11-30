@@ -2,8 +2,8 @@
 // Claude Code Stop hook: before the main session stops, send it back once to start the independent reviewer
 // when its diff requires one (rules in review-gate-core.mjs). Fails open on any error.
 // With `pre-tool` (PreToolUse) it saves a snapshot of the working copy when the session starts a reviewer; with
-// `post-tool` (PostToolUse, which fires only for a successful call) that snapshot becomes the last review, so a
-// later gate asks only for a review of what changed since. The snapshot is taken at the start, so edits made
+// `post-tool` (PostToolUse, which fires only for a successful call) that call's snapshot becomes the last review,
+// so a later gate asks only for a review of what changed since. The snapshot is taken at the start, so edits made
 // during an async review land in the next delta.
 import fs from "node:fs";
 import os from "node:os";
@@ -59,25 +59,31 @@ export function callsOf(lines) {
 }
 
 // Where a session's snapshots are kept: per user, not in a shared /tmp. Session ids are UUIDs; anything else is
-// refused. `kind` is "pending" (reviewer started) or "tree" (reviewer succeeded).
+// refused. `kind` is "tree" (the last review) or a reviewer call's own "<tool_use_id>.pending" snapshot, so
+// overlapping reviewers never promote each other's.
 export function snapshotFile(sessionId, kind = "tree") {
   if (!/^[\w-]+$/.test(String(sessionId ?? ""))) return undefined;
   return path.join(os.homedir(), ".claude", "review-gate", `${sessionId}.${kind}`);
 }
 
+// shortcut: a pending file of a reviewer that failed stays (40 bytes), upgrade: prune by age when they pile up.
+const pendingFile = (input) =>
+  /^[\w-]+$/.test(String(input.tool_use_id ?? "")) ? snapshotFile(input.session_id, `${input.tool_use_id}.pending`) : undefined;
+
 // PreToolUse / PostToolUse for a reviewer started by the main session (not a subagent). Never blocks the call.
 export async function recordReview(input, phase) {
-  const pending = snapshotFile(input.session_id, "pending");
+  const pending = pendingFile(input);
   if (!pending || !input.cwd || input.agent_id) return;
   const { isReview, snapshotTree } = await import("./review-gate-core.mjs");
   if (!isReview({ name: input.tool_name, input: input.tool_input })) return;
+  // shortcut: a background reviewer's launch is not a finished review and its completion is not visible here, so
+  // it never counts (the next gate reviews in full); upgrade: read its completion notice in the transcript.
+  if (input.tool_input?.run_in_background) return;
   if (phase === "post") {
     if (fs.existsSync(pending)) fs.renameSync(pending, snapshotFile(input.session_id));
     return;
   }
   const tree = snapshotTree(input.cwd);
-  // A pending snapshot left by a failed reviewer must not be promoted for this one.
-  fs.rmSync(pending, { force: true });
   if (!tree) return;
   fs.mkdirSync(path.dirname(pending), { recursive: true, mode: 0o700 });
   fs.writeFileSync(pending, tree);

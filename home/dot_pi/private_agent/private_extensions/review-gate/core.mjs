@@ -31,7 +31,8 @@ function git(cwd, args, env) {
 
 // The tree of the whole working copy (tracked changes and untracked files, minus ignored ones), built in a
 // copy of the repo's index, so the index and refs stay untouched and unchanged files are not re-hashed; its blobs
-// land in the object store as unreferenced objects that git gc removes. Undefined outside a git repo.
+// land in the object store as unreferenced objects that git gc removes. Env files (`*.env`, `.env.*`) are left out before hashing, so their contents never reach the object store.
+// Undefined outside a git repo.
 export function snapshotTree(cwd) {
   let dir;
   try {
@@ -44,7 +45,7 @@ export function snapshotTree(cwd) {
       // no index yet: start empty
     }
     const env = { ...process.env, GIT_INDEX_FILE: index };
-    git(root, ["add", "-A"], env);
+    git(root, ["add", "-A", "--", ".", ":(exclude,glob)**/*.env", ":(exclude,glob)**/.env.*"], env);
     return git(root, ["write-tree"], env).trim();
   } catch {
     return undefined;
@@ -71,10 +72,10 @@ function usableReview(cwd, tree) {
   }
 }
 
-// Whether code files differ between two trees.
+// Whether code files differ between two trees, anywhere in the repo (`:(top)`: not just under `cwd`).
 function codeChanged(cwd, from, to) {
   try {
-    git(cwd, ["diff", "--quiet", from, to, "--", ...CODE_EXT.map((ext) => `*.${ext}`)]);
+    git(cwd, ["diff", "--quiet", from, to, "--", ...CODE_EXT.map((ext) => `:(top)*.${ext}`)]);
     return false;
   } catch {
     return true;
