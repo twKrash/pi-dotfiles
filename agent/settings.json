@@ -7,7 +7,6 @@
     "npm:@gotgenes/pi-permission-system",
     "git:github.com/obra/superpowers",
     "npm:@andrewjacop/pi-herdr",
-    "npm:@yofriadi/pi-toon",
     "npm:context-mode",
     "git:github.com/DietrichGebert/ponytail",
     "npm:@narumitw/pi-goal",
@@ -21,6 +20,15 @@
     "npm:pi-open-tui",
     "npm:pi-subagents"
   ],
+  "compaction": {
+    "enabled": true,
+    "keepRecentTokens": 20000,
+    "reserveTokens": 92000,
+    "modelOverrides": {
+      "claude-bridge/claude-sonnet-5-5": { "reserveTokens": 700000 },
+      "claude-bridge/claude-opus-5-5": { "reserveTokens": 700000 }
+    }
+  },
   "subagents": {
     "defaultSubagentOnlyExtensions": ["~/.pi/agent/extensions/code-standards-guard.js", "~/.pi/agent/extensions/code-gates.js", "~/.pi/agent/npm/node_modules/@twkrash/pi-headroom/src/index.ts"],
     "agentOverrides": {
