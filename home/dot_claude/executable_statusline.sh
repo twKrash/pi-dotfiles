@@ -30,7 +30,7 @@ dir=$(j '.workspace.current_dir'); dir=${dir:-$(j '.cwd')}
 gitpart=""; wt=""; graph=""
 if root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null); then
   branch=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || git -C "$dir" rev-parse --short HEAD 2>/dev/null)
-  st=$(git -C "$dir" status --porcelain=v1 -b 2>/dev/null)
+  st=$(git --no-optional-locks -C "$dir" status --porcelain=v1 -b 2>/dev/null)
   flags=""
   printf '%s\n' "$st" | tail -n +2 | grep -q '^.[MADRCU?]' && flags+="*"
   printf '%s\n' "$st" | tail -n +2 | grep -q '^[MADRCU]' && flags+="+"
