@@ -174,6 +174,10 @@ try {
   fs.writeFileSync(LOG, '');
   gates(['run', '--mutate-all']);
   assert.match(log(), new RegExp(`^mutator --mutate-all --lines 1,2,3 ${REPO}/lines.py$`, 'm'), '--mutate-all mutates every line');
+  fs.writeFileSync(LOG, '');
+  gates(['run', '--test-command', '.venv/bin/pytest -q', '--coverage-command', '.venv/bin/coverage run']);
+  assert.match(log(), new RegExp(`^mutator --test-command ${REPO}/.venv/bin/pytest -q --coverage-command ${REPO}/.venv/bin/coverage run --lines 2 ${REPO}/lines.py$`, 'm'), 'mutator gets --coverage-command, and relative executables become absolute');
+  assert.match(log(), new RegExp(`^mutator --test-command ${REPO}/.venv/bin/pytest -q --reuse-coverage --lines 1 `, 'm'), 'later files reuse the coverage instead of rerunning the command');
   // A committed symlink in the working tree must not redirect the write or pre-accept lines.
   const victim = path.join(TMP, 'victim');
   fs.writeFileSync(victim, 'keep\n');

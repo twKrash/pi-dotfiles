@@ -2,4 +2,4 @@
 # Turn off pi-lens context injection: its findings go into a request as an unsaved trailing message, which
 # claude-bridge treats as a rewritten history (new Claude Code session, prompt cache lost). Checks, LSP and
 # lens_diagnostics keep working, and findings still reach the agent in tool results. Other settings are kept.
-exec node {{ joinPath .chezmoi.workingTree "scripts/merge-json.mjs" | shellQuote }} pi-lens {{ joinPath .chezmoi.workingTree "agent/pi-lens.json" | shellQuote }}
+exec node {{ joinPath .chezmoi.workingTree "scripts/merge-json.mjs" | shellQuote }} pi-lens {{ joinPath .chezmoi.workingTree "agent/pi-lens-global.json" | shellQuote }}
