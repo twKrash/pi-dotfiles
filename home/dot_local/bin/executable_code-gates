@@ -167,8 +167,17 @@ function accept([where, status, ...note]) {
   return 0;
 }
 
+// mutator runs mutants in a copy under target/, so a relative executable (`.venv/bin/pytest`) would not
+// resolve there and every mutant would fail its tests and count as killed. Make it absolute.
+// shortcut: splits on the first space, so a quoted executable path with spaces is not handled.
+const absoluteCommand = (repo, command) => {
+  const [executable, ...rest] = command.trim().split(/\s+/);
+  return [executable.includes('/') ? path.resolve(repo, executable) : executable, ...rest].join(' ');
+};
+
 // mutator once per file, on that file's selected lines; coverage is computed once and then reused.
 function mutate(repo, files, args, withOption) {
+  const commandOption = (name) => withOption(name, []).map((value, i) => (i ? absoluteCommand(repo, value) : value));
   const accepted = acceptedLines(repo);
   const all = args.includes('--mutate-all');
   let ran = false;
@@ -183,7 +192,9 @@ function mutate(repo, files, args, withOption) {
     const skipped = candidates.length - lines.length;
     summary.push(`${file}: ${lines.length} line(s)${skipped ? `, ${skipped} accepted skipped` : ''}`);
     if (!lines.length) continue;
-    const toolArgs = [...withOption('--test-command', []), ...(all ? ['--mutate-all'] : []), ...(ran ? ['--reuse-coverage'] : []),
+    // Without --coverage-command mutator's own coverage run can find nothing, leaving no site to run and a passing result.
+    const toolArgs = [...commandOption('--test-command'), ...(all ? ['--mutate-all'] : []),
+      ...(ran ? ['--reuse-coverage'] : commandOption('--coverage-command')),
       '--lines', lines.sort((a, b) => a - b).join(','), path.join(repo, file)];
     const result = run('mutator', toolArgs, { cwd: repo, stdio: 'inherit' }).status;
     ran = true;
