@@ -227,11 +227,27 @@ try {
   const extraTree = snapshotTree(incremental);
   change(incremental, 'pkg/extra.py', 'def more(db):\n    """Save it."""\n    db.save(2)\n');
   assert.equal(gateMessage(later, incremental, 'R', extraTree, 'low'), undefined, 'low: a change after a review without a write call does not');
-  assert.match(gateMessage(later, incremental, 'R', extraTree, 'medium') ?? '', /check only the changes since/, 'medium: it does');
+  assert.equal(gateMessage(later, incremental, 'R', extraTree, 'high'), undefined,
+    'high: a one-directory fix without a write call after a review does not');
+  assert.equal(gateMessage(later, incremental, 'R', extraTree), undefined, 'medium (default): it does not either');
+  assert.match(gateMessage(later, incremental, 'R', extraTree, 'paranoid') ?? '', /check only the changes since/, 'paranoid: it does');
+  Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.noprefix', GIT_CONFIG_VALUE_0: 'true' });
+  change(incremental, 'pkg/extra.py', 'def more(db):\n    """Save it."""\n    db.save(2)\n    db.delete_all()\n');
+  const noprefix = gateMessage(later, incremental, 'R', extraTree);
+  for (const key of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) delete process.env[key];
+  assert.match(noprefix ?? '', /check only the changes since/, 'a write call after a review counts under diff.noprefix');
+  change(incremental, 'pkg/extra.py', 'def more(db):\n    """Save it."""\n    db.save(2)\n');
+  change(incremental, 'pkg/a"b.py', 'def q(db):\n    db.save(1)\n');
+  assert.match(gateMessage(later, incremental, 'R', extraTree) ?? '', /check only the changes since/, 'a write call in a quoted path counts');
+  fs.rmSync(path.join(incremental, 'pkg/a"b.py'));
+  change(incremental, 'other/helper.py', 'X = 1\n');
+  assert.match(gateMessage(later, incremental, 'R', extraTree, 'high') ?? '', /check only the changes since/,
+    'high: changes after a review in two directories ask for another one');
+  fs.rmSync(path.join(incremental, 'other'), { recursive: true });
   const binaryTree = snapshotTree(incremental);
   change(incremental, 'pkg/blob.js', 'x\0y');
-  assert.match(gateMessage(later, incremental, 'R', binaryTree, 'high') ?? '', /check only the changes since/,
-    'high: a binary code file changed after a review asks for another one');
+  assert.match(gateMessage(later, incremental, 'R', binaryTree, 'paranoid') ?? '', /check only the changes since/,
+    'paranoid: a binary code file changed after a review asks for another one');
   assert.match(gateMessage(later, incremental, 'R') ?? '', /review the whole diff/, 'without an earlier review the whole diff is reviewed');
   change(incremental, 'README.md', 'docs only\n');
   const codeTree = snapshotTree(incremental);

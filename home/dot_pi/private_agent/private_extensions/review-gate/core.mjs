@@ -22,14 +22,14 @@ const REVIEW = /review/i;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 // Sensitivity, from REVIEW_GATE_MODE. `dirs`: how many directories of changed code need a review without a write
 // call (1: any code change). `delta`: whether any code changed after a finished review needs another one (else only
-// an added write call). `anyEdit`:
+// changes that need a review on their own, by `dirs` and write calls). `anyEdit`:
 // whether an edit of an ignored, non-code or outside file still opens the gate on the repo's diff. `fix`: the review
 // findings (SEVERITY below) the agent must fix; `accept`: those it may accept with a reason instead.
 const MODES = {
   paranoid: { dirs: 1, delta: true, anyEdit: true, fix: "every confirmed finding, P0 to P3" },
-  high: { dirs: 2, delta: true, anyEdit: false, fix: "every confirmed P0, P1 and P2 finding", accept: "a P3 finding" },
+  high: { dirs: 2, delta: false, anyEdit: false, fix: "every confirmed P0, P1 and P2 finding", accept: "a P3 finding" },
   medium: {
-    dirs: 3, delta: true, anyEdit: false,
+    dirs: 3, delta: false, anyEdit: false,
     fix: "every confirmed P0 and P1 finding, and each P2 the reviewer marks blocking",
     accept: "other P2 and P3 findings",
   },
@@ -110,7 +110,7 @@ function codeChanged(cwd, from, to) {
 function changedBetween(cwd, from, to) {
   const changes = new Map();
   try {
-    trackDiff(changes, git(cwd, ["diff", from, to, "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--", ...TOP_CODE]));
+    trackDiff(changes, git(cwd, ["diff", from, to, "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-renames", "--", ...TOP_CODE]));
   } catch {
     return new Map();
   }
@@ -128,7 +128,8 @@ function trackDiff(changes, diff) {
   let file;
   for (const line of diff.split("\n")) {
     if (previous.startsWith("--- ") && line.startsWith("+++ ")) {
-      file = diffPath(previous, line);
+      // A path git quotes (`"`, tab, newline) is kept as is, so it still counts.
+      file = diffPath(previous, line) ?? line.slice(4);
       if (file) changes.set(file, []);
     } else if (file && line.startsWith("+")) {
       changes.get(file).push(line.slice(1));
@@ -165,7 +166,7 @@ export function changedCode(cwd) {
   }
   const pathspec = ["--", ...CODE_EXT.map((ext) => `*.${ext}`)];
   try {
-    trackDiff(changes, git(root, ["diff", base, "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", ...pathspec]));
+    trackDiff(changes, git(root, ["diff", base, "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", "--no-color", "--no-ext-diff", "--no-renames", ...pathspec]));
     trackUntracked(root, changes, pathspec);
   } catch {
     return new Map();
@@ -265,8 +266,8 @@ export function gateMessage(calls, cwd, reviewer, lastReview, modeName = process
   const { edited, reviewed, sentBack } = turnState(calls, mode.anyEdit ? isEdit : (call) => editsRepoCode(call, cwd));
   if (!edited || reviewed || sentBack || !needsReview(changedCode(cwd), mode.dirs)) return undefined;
   const now = usableReview(cwd, lastReview) && snapshotTree(cwd);
-  // Since that review: any code change needs another one, or in `low` only an added write call.
-  const again = () => (mode.delta ? codeChanged(cwd, lastReview, now) : needsReview(changedBetween(cwd, lastReview, now), Infinity));
+  // Since that review: in `paranoid` any code change needs another one, else only changes that need one on their own.
+  const again = () => (mode.delta ? codeChanged(cwd, lastReview, now) : needsReview(changedBetween(cwd, lastReview, now), mode.dirs));
   if (now && !again()) return undefined;
   const trivial = mode.anyEdit ? "" : TRIVIAL_RULE;
   if (now) {
