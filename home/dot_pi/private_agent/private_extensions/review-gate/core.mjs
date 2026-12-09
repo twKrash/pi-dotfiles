@@ -1,6 +1,7 @@
 // Review gate, shared by the Pi extension (./index.js) and the Claude Code Stop hook (rendered from this file).
 // An agent that edited code which writes data, or code spread over several directories, must have a fresh
-// reviewer check the diff before it finishes. Every check fails open: no repo, no gate.
+// reviewer check the diff before it finishes; REVIEW_GATE_MODE (MODES below) sets how sensitive it is.
+// Every check fails open: no repo, no gate.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,10 +16,30 @@ const COMMENT_LINE = /^\s*(#|\/\/|\*|\/\*|--|"""|''')/;
 const EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "write", "edit"]);
 const SHELL_TOOLS = new Set(["Bash", "bash"]);
 // Shell commands that change files: in-place edits, redirects, patches.
-const SHELL_EDIT = /\bsed\s+-i|\bperl\s+-[a-z]*i|\btee\b|\bapply_patch\b|\bgit\s+apply\b|\bpatch\s|[^<>&\d]>{1,2}\s*[\w./~"']/;
+const SHELL_EDIT = /\bsed\s+-i|\bperl\s+-[a-z]*i|\btee\b|\bapply_patch\b|\bgit\s+apply\b|\bpatch\s|[^<>&\d]>{1,2}\s*(?!\/dev\/(?:null|stdout|stderr|tty)\b)[\w./~"']/;
 const DELEGATE_TOOLS = new Set(["Agent", "Task", "subagent"]);
 const REVIEW = /review/i;
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+// Sensitivity, from REVIEW_GATE_MODE. `dirs`: how many directories of changed code need a review without a write
+// call (1: any code change). `delta`: whether any code changed after a finished review needs another one (else only
+// an added write call). `anyEdit`:
+// whether an edit of an ignored, non-code or outside file still opens the gate on the repo's diff. `fix`: the review
+// findings (SEVERITY below) the agent must fix; `accept`: those it may accept with a reason instead.
+const MODES = {
+  paranoid: { dirs: 1, delta: true, anyEdit: true, fix: "every confirmed finding, P0 to P3" },
+  high: { dirs: 2, delta: true, anyEdit: false, fix: "every confirmed P0, P1 and P2 finding", accept: "a P3 finding" },
+  medium: {
+    dirs: 3, delta: true, anyEdit: false,
+    fix: "every confirmed P0 and P1 finding, and each P2 the reviewer marks blocking",
+    accept: "other P2 and P3 findings",
+  },
+  low: { dirs: Infinity, delta: false, anyEdit: false, fix: "every confirmed P0 and P1 finding", accept: "P2 and P3 findings" },
+};
+export const DEFAULT_MODE = "medium";
+export const modeOf = (name) => {
+  const key = String(name ?? "").toLowerCase();
+  return Object.hasOwn(MODES, key) ? MODES[key] : MODES[DEFAULT_MODE];
+};
 
 function git(cwd, args, env) {
   return execFileSync("git", ["-C", cwd, "-c", "core.quotePath=false", ...args], {
@@ -72,14 +93,28 @@ function usableReview(cwd, tree) {
   }
 }
 
-// Whether code files differ between two trees, anywhere in the repo (`:(top)`: not just under `cwd`).
+const TOP_CODE = CODE_EXT.map((ext) => `:(top)*.${ext}`);
+
+// Whether code files differ between two trees, anywhere in the repo (`:(top)`: not just under `cwd`), binary,
+// empty and mode-only changes included. Exit status 1 means they differ; any other error fails open.
 function codeChanged(cwd, from, to) {
   try {
-    git(cwd, ["diff", "--quiet", from, to, "--", ...CODE_EXT.map((ext) => `:(top)*.${ext}`)]);
+    git(cwd, ["diff", "--quiet", from, to, "--", ...TOP_CODE]);
     return false;
-  } catch {
-    return true;
+  } catch (error) {
+    return error.status === 1;
   }
+}
+
+// Added lines per code file changed between two trees, anywhere in the repo. Empty on a git error (fail open).
+function changedBetween(cwd, from, to) {
+  const changes = new Map();
+  try {
+    trackDiff(changes, git(cwd, ["diff", from, to, "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--", ...TOP_CODE]));
+  } catch {
+    return new Map();
+  }
+  return changes;
 }
 
 function diffPath(oldHeader, newHeader) {
@@ -138,15 +173,46 @@ export function changedCode(cwd) {
   return changes;
 }
 
-export function needsReview(changes) {
+export function needsReview(changes, minDirs = 2) {
   const dirs = new Set([...changes.keys()].map((file) => path.dirname(file)));
   const writes = (lines) => lines.some((line) => !COMMENT_LINE.test(line) && WRITE_CALL.test(line));
-  return dirs.size >= 2 || [...changes.values()].some(writes);
+  return dirs.size >= minDirs || [...changes.values()].some(writes);
 }
 
 function isEdit(call) {
   if (EDIT_TOOLS.has(call.name)) return true;
   return SHELL_TOOLS.has(call.name) && SHELL_EDIT.test(String(call.input?.command ?? ""));
+}
+
+// The real path of a file that may not exist (deleted, or not yet written): its nearest existing ancestor resolved.
+const realPath = (file) => {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    const dir = path.dirname(file);
+    return dir === file ? file : path.join(realPath(dir), path.basename(file));
+  }
+};
+
+// An edit that can change the repo's code: a tool edit of a code file inside the repo that git does not ignore, or
+// a shell edit (its files are unknown).
+function editsRepoCode(call, cwd) {
+  if (!isEdit(call)) return false;
+  const file = call.input?.file_path ?? call.input?.path ?? call.input?.notebook_path;
+  if (SHELL_TOOLS.has(call.name) || typeof file !== "string") return true;
+  try {
+    const root = fs.realpathSync(git(cwd, ["rev-parse", "--show-toplevel"]).trim());
+    const rel = path.relative(root, realPath(path.resolve(cwd, file)));
+    if (!CODE_FILE.test(rel) || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+    try {
+      git(root, ["check-ignore", "-q", "--", rel]);
+      return false;
+    } catch {
+      return true;
+    }
+  } catch {
+    return true;
+  }
 }
 
 // A delegation to a reviewer: the agent or subagent type, or the task's short description, names a review.
@@ -159,10 +225,10 @@ export function isReview(call) {
 
 // The current turn (since the last user prompt): whether it edited files, whether a review ran after its
 // first edit (fixes made after the review are expected), and whether the gate already sent it back. `calls` is [{kind: "prompt" | "gate"} |
-// {kind: "tool", name, input, completed, isError}] in session order.
-export function turnState(calls) {
+// {kind: "tool", name, input, completed, isError}] in session order. `counts` picks the edits that count.
+export function turnState(calls, counts = isEdit) {
   const turn = calls.slice(calls.findLastIndex((call) => call.kind === "prompt") + 1);
-  const firstEdit = turn.findIndex((call) => call.kind === "tool" && isEdit(call));
+  const firstEdit = turn.findIndex((call) => call.kind === "tool" && counts(call));
   return {
     edited: firstEdit >= 0,
     reviewed: turn.slice(firstEdit + 1).some((call) => call.kind === "tool" && call.completed && !call.isError && isReview(call)),
@@ -170,32 +236,50 @@ export function turnState(calls) {
   };
 }
 
-const FIX_RULE =
-  "Fix each confirmed defect with the smallest change that removes it; do not restructure or add abstractions, " +
+// One line of the reviewers' severity scale (entrix-review-methodology, kapisch), for a reviewer that lacks it.
+const SEVERITY =
+  "P0: catastrophic, such as security compromise, destructive data loss or credential disclosure; P1: core-workflow failure, " +
+  "permission, isolation or invariant violation, persisted incorrect state, unrecoverable migration or credible " +
+  "serious incident; P2: bounded correctness, resilience, compatibility, observability or coverage defect, blocking " +
+  "when it breaks the acceptance criteria, has no safe workaround, risks persisted incorrect state or lacks needed " +
+  "regression coverage; P3: maintainability, clarity or cleanup";
+const ASK =
+  `Ask it to tag each finding P0 to P3 (${SEVERITY}) and say whether each P2 blocks, to give each the smallest fix (or what to remove) and to ` +
+  "mark it local or design.";
+const fixRule = (mode) =>
+  `Fix ${mode.fix}, each with the smallest change that removes it` +
+  (mode.accept ? `; you may accept ${mode.accept} with a one-line reason` : "") +
+  ". Do not restructure or add abstractions, " +
   "options or rules because of a review. A finding that would need a redesign goes into your final message as an " +
-  "open question, not into the code. Say why you reject the rest.";
+  "open question, not into the code. In that message, list each finding you accept or reject, with the reason.";
+const TRIVIAL_RULE =
+  " If the changes to review touch only comments, docstrings, log or message text or formatting, no reviewer is " +
+  "needed: say so in one line and stop.";
 
 // The message that sends the agent back, or undefined when no review is required. `lastReview` is the
 // snapshotTree() taken when the previous reviewer started in this session: after it, only the changes since
-// that review are reviewed, and nothing is asked when the working copy has not changed since.
-export function gateMessage(calls, cwd, reviewer, lastReview) {
-  const { edited, reviewed, sentBack } = turnState(calls);
-  if (!edited || reviewed || sentBack || !needsReview(changedCode(cwd))) return undefined;
+// that review are reviewed, and nothing is asked when the working copy has not changed since. `modeName` is a
+// MODES key (default: REVIEW_GATE_MODE, else DEFAULT_MODE).
+export function gateMessage(calls, cwd, reviewer, lastReview, modeName = process.env.REVIEW_GATE_MODE) {
+  const mode = modeOf(modeName);
+  const { edited, reviewed, sentBack } = turnState(calls, mode.anyEdit ? isEdit : (call) => editsRepoCode(call, cwd));
+  if (!edited || reviewed || sentBack || !needsReview(changedCode(cwd), mode.dirs)) return undefined;
   const now = usableReview(cwd, lastReview) && snapshotTree(cwd);
-  if (now && !codeChanged(cwd, lastReview, now)) return undefined;
+  // Since that review: any code change needs another one, or in `low` only an added write call.
+  const again = () => (mode.delta ? codeChanged(cwd, lastReview, now) : needsReview(changedBetween(cwd, lastReview, now), Infinity));
+  if (now && !again()) return undefined;
+  const trivial = mode.anyEdit ? "" : TRIVIAL_RULE;
   if (now) {
     return (
       "Review gate: a full review already ran, and you changed code since. Before you report done, have " +
       `${reviewer} check only the changes since that review (\`git diff ${lastReview} ${now}\`) against the request ` +
       "behind them and the code. Pass it the earlier findings so it can check each fix, and ask whether any change " +
-      "breaks something or adds code nothing asked for. Ask it to give each finding the smallest fix (or what to " +
-      `remove) and to mark it local or design. ${FIX_RULE}`
+      `breaks something or adds code nothing asked for. ${ASK} ${fixRule(mode)}${trivial}`
     );
   }
   return (
     "Review gate: your diff changes code that writes data, or code in several directories, and no independent " +
     `review ran since you started editing. Before you report done, have ${reviewer} review the whole diff ` +
-    "against the ticket or spec and the code. Ask it to give each finding the smallest fix (or what to remove) " +
-    `and to mark it local or design. ${FIX_RULE}`
+    `against the ticket or spec and the code. ${ASK} ${fixRule(mode)}${trivial}`
   );
 }

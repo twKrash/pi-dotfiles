@@ -32,6 +32,9 @@ const change = (dir, rel, text) => {
   fs.writeFileSync(path.join(dir, rel), text);
 };
 
+// The host's own mode must not change what the tests expect.
+delete process.env.REVIEW_GATE_MODE;
+
 try {
   const { changedCode, needsReview, gateMessage } = await import(pathToFileURL(path.join(EXT, 'core.mjs')).href);
   const reviewNeeded = (dir) => needsReview(changedCode(dir));
@@ -94,8 +97,39 @@ try {
     'a shell edit counts as an edit');
   assert.equal(sent([prompt, { kind: 'tool', name: 'bash', input: { command: 'git status 2>/dev/null' } }]), false,
     'a read-only shell command is not an edit');
+  assert.equal(sent([prompt, { kind: 'tool', name: 'bash', input: { command: 'make lint >/dev/null' } }]), false,
+    'output thrown away to /dev/null is not an edit');
+  assert.equal(sent([prompt, { kind: 'tool', name: 'bash', input: { command: 'echo done >/dev/stderr' } }]), false,
+    'output sent to /dev/stderr is not an edit');
   assert.equal(sent([prompt, edit, { kind: 'tool', name: 'Agent', input: { subagent_type: 'Explore', prompt: 'find where review comments live' } }]),
     true, 'a delegation that only mentions "review" in its brief does not count');
+
+  // Modes (REVIEW_GATE_MODE): how many directories count without a write call, and which edits open the gate.
+  const gate = (calls, dir, mode, last) => gateMessage(calls, dir, 'R', last, mode) !== undefined;
+  assert.equal(gate([prompt, edit], spread, 'high'), true, 'high: code in two directories is sent back');
+  assert.equal(gate([prompt, edit], spread, 'medium'), false, 'medium: two directories without a write call are not');
+  assert.equal(gate([prompt, edit], spread, undefined), false, 'the default mode is medium');
+  assert.equal(gate([prompt, edit], spread, 'bogus'), false, 'an unknown mode falls back to medium');
+  assert.equal(gate([prompt, edit], plain, 'paranoid'), true, 'paranoid: any code change is sent back');
+  assert.equal(gate([prompt, edit], plain, 'high'), false, 'high: one directory without a write call is not');
+  const ignored = repo('ignored', { files: { '.gitignore': 'build/\n', 'build/gen.py': 'X = 1\n' } });
+  change(ignored, 'pkg/sync.py', 'def run(db):\n    db.save(1)\n');
+  const editOf = (input) => [prompt, { kind: 'tool', name: 'Edit', input }];
+  assert.equal(gate(editOf({ file_path: 'build/gen.py' }), ignored, 'medium'), false, 'an edit of an ignored file does not open the gate');
+  assert.equal(gate(editOf({ file_path: 'build/gen.py' }), ignored, 'paranoid'), true, 'paranoid: every edit opens the gate');
+  assert.equal(gate(editOf({ file_path: 'NOTES.md' }), ignored, 'high'), false, 'an edit of a non-code file does not open the gate');
+  assert.equal(gate(editOf({ file_path: path.join(TMP, 'elsewhere.py') }), ignored, 'high'), false,
+    'an edit outside the repo does not open the gate');
+  assert.equal(gate(editOf({ file_path: path.join(ignored, 'pkg/sync.py') }), ignored, 'low'), true, 'low: a write call is still sent back');
+  assert.equal(gate(editOf({ file_path: 'pkg/new.py' }), ignored, 'medium'), true, 'an edit of a not yet written code file counts');
+  assert.match(gateMessage([prompt, edit], writes, 'R', undefined, 'medium'), /no reviewer is needed/, 'medium carries the trivial-change rule');
+  assert.doesNotMatch(gateMessage([prompt, edit], writes, 'R', undefined, 'paranoid'), /no reviewer is needed/, 'paranoid does not');
+  const fixOf = (mode) => gateMessage([prompt, edit], writes, 'R', undefined, mode) ?? '';
+  assert.match(fixOf('paranoid'), /Fix every confirmed finding, P0 to P3, each with the smallest change that removes it\. Do not/, 'paranoid: every finding is fixed');
+  assert.match(fixOf('high'), /Fix every confirmed P0, P1 and P2 finding, each with the smallest change that removes it; you may accept a P3 finding/, 'high: a P3 may be accepted');
+  assert.match(fixOf('medium'), /each P2 the reviewer marks blocking.*accept other P2 and P3/, 'medium: a non-blocking P2 may be accepted');
+  assert.match(fixOf('low'), /Fix every confirmed P0 and P1 finding, each with the smallest change that removes it; you may accept P2 and P3/, 'low: P2 and P3 may be accepted');
+  assert.match(fixOf('low'), /tag each finding P0 to P3 \(P0: catastrophic, such as.*isolation.*has no safe workaround.*\) and say whether each P2 blocks/, 'the message carries the severity scale');
 
   // Pi extension, through a fake ExtensionAPI.
   const { default: extension, callsOf: piCalls } = await import(pathToFileURL(path.join(EXT, 'index.js')).href);
@@ -188,6 +222,16 @@ try {
   const delta = gateMessage(later, incremental, 'R', reviewedTree) ?? '';
   assert.match(delta, new RegExp(`check only the changes since that review \\(\`git diff ${reviewedTree} [0-9a-f]{40}\`\\)`),
     'a change after the review asks for a review of the changes since');
+  assert.match(gateMessage(later, incremental, 'R', reviewedTree, 'low') ?? '', /check only the changes since/,
+    'low: a write call added after a review asks for another one');
+  const extraTree = snapshotTree(incremental);
+  change(incremental, 'pkg/extra.py', 'def more(db):\n    """Save it."""\n    db.save(2)\n');
+  assert.equal(gateMessage(later, incremental, 'R', extraTree, 'low'), undefined, 'low: a change after a review without a write call does not');
+  assert.match(gateMessage(later, incremental, 'R', extraTree, 'medium') ?? '', /check only the changes since/, 'medium: it does');
+  const binaryTree = snapshotTree(incremental);
+  change(incremental, 'pkg/blob.js', 'x\0y');
+  assert.match(gateMessage(later, incremental, 'R', binaryTree, 'high') ?? '', /check only the changes since/,
+    'high: a binary code file changed after a review asks for another one');
   assert.match(gateMessage(later, incremental, 'R') ?? '', /review the whole diff/, 'without an earlier review the whole diff is reviewed');
   change(incremental, 'README.md', 'docs only\n');
   const codeTree = snapshotTree(incremental);
