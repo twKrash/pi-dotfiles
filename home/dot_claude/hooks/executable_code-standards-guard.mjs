@@ -2,7 +2,7 @@
 // PreToolUse hook: blocks writing Python or TypeScript until the transcript shows, since the last compaction, the
 // code-standards skill loaded (a successful Skill tool call or Read of its SKILL.md, /code-standards, or Claude Code
 // re-attaching the invoked skill after compaction) and a successful Read of each module that file needs from
-// ~/.claude/skills/code-standards/ (python.md or typescript.md, and testing.md for a test file).
+// ~/.claude/skills/code-standards/ (python.md or typescript.md, and testing.md for a test file): the whole file, from line 1.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,8 +14,13 @@ const LANGUAGES = [
 ];
 const TEST_FILE = /(^|\/)(tests?|__tests__)\/|(^|\/)(test_[^/]*|[^/]*_test|conftest)\.pyi?$|\.(test|spec)\.[cm]?tsx?$/;
 const SKILL_FILE = /(^|\/)code-standards\/SKILL\.md$/;
-// Only this harness's installed copy of a module counts, not the Pi, Codex or a plugin copy.
-const MODULE_FILE = /(^|\/)\.claude\/skills\/code-standards\/(python|typescript|testing)\.md$/;
+const MODULES = ['python', 'typescript', 'testing'];
+const installed = (module) => path.join(SKILL_DIR, `${module}.md`);
+
+// Only this harness's installed copy of a module counts, not a project-local, Pi, Codex or plugin copy.
+const moduleAt = (file, cwd) => MODULES.find((module) => path.resolve(cwd, file) === installed(module));
+// The Read result must hold the installed module from its first line to its last.
+const wholeFile = (read, module) => read && path.resolve(String(read.filePath)) === installed(module) && read.startLine === 1 && read.numLines >= read.totalLines;
 
 // What writing `file` needs: 'skill' and module names, or [] for a file the guard does not cover.
 // `cwd`: the test-file check reads the path below it, so a `tests/` folder above the repo does not count.
@@ -31,12 +36,13 @@ function partsFor(file, cwd) {
 }
 
 // The parts ('skill' or a module name) loaded since the last compaction.
-function loadedIn(text) {
+// `cwd`: where a Read with a relative path ran when its transcript entry does not say.
+function loadedIn(text, cwd) {
   const loaded = new Set();
   // Skill and Read calls count only once their tool result arrives without an error.
   const pending = new Map();
   for (const line of text.split('\n')) {
-    if (!line.includes('code-standards') && !line.includes('compact_boundary') && !line.includes('tool_result')) continue;
+    if (!line.includes('code-standards') && !line.includes('compact_boundary') && !line.includes('tool_result') && !line.includes('"name":"Read"')) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
     // Compaction summarizes earlier loads away; only later ones count.
@@ -48,12 +54,13 @@ function loadedIn(text) {
       if (block.type === 'tool_result') {
         const part = pending.get(block.tool_use_id);
         pending.delete(block.tool_use_id);
-        if (part && !block.is_error) loaded.add(part);
+        // A partial read gets no credit: Claude Code marks no truncation, only the lines returned.
+        if (part && !block.is_error && (part === 'skill' || wholeFile(entry.toolUseResult?.file, part))) loaded.add(part);
       }
       if (block.type !== 'tool_use') continue;
       const file = block.name === 'Read' ? String(block.input?.file_path ?? '') : '';
       if ((block.name === 'Skill' && block.input?.skill === 'code-standards') || SKILL_FILE.test(file)) pending.set(block.id, 'skill');
-      const module = MODULE_FILE.exec(file)?.[2];
+      const module = file && moduleAt(file, entry.cwd ?? cwd ?? process.cwd());
       if (module) pending.set(block.id, module);
     }
   }
@@ -76,7 +83,7 @@ const parts = partsFor(file, input.cwd);
 if (!parts.length) process.exit(0);
 let transcript;
 try { transcript = fs.readFileSync(transcriptOf(input), 'utf8'); } catch { process.exit(0); }
-const loaded = loadedIn(transcript);
+const loaded = loadedIn(transcript, input.cwd);
 const missing = parts.filter((part) => !loaded.has(part));
 if (!missing.length) process.exit(0);
 const steps = missing.map((part) => (part === 'skill' ? 'load the code-standards skill (Skill tool)' : `Read ${path.join(SKILL_DIR, `${part}.md`)}`));

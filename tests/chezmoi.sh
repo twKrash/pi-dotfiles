@@ -232,6 +232,8 @@ check_code_standards() {
     sed "s|\${CLAUDE_SKILL_DIR}|$1|g" "$ROOT/instructions/code-standards.md"
   } >"$TMP/expected-code-standards.md"
   cmp "$TMP/expected-code-standards.md" "$1/SKILL.md"
+  # The immutable-value-object rule is language-neutral, so it stays in the core, not only in python.md.
+  grep -Fq 'Prefer immutable value objects for durable identities' "$1/SKILL.md"
   for module in "$ROOT"/instructions/code-standards/*.md; do
     cmp "$module" "$1/$(basename "$module")"
   done

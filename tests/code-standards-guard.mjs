@@ -12,7 +12,7 @@ const HOME = path.join(TMP, 'home');
 // installSkill(dir): SKILL.md and the guarded modules, as chezmoi installs them.
 const installSkill = (dir) => {
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of ['SKILL', 'python', 'typescript', 'testing']) fs.writeFileSync(path.join(dir, `${name}.md`), 'rules\n');
+  for (const name of ['SKILL', 'python', 'typescript', 'testing']) fs.writeFileSync(path.join(dir, `${name}.md`), 'rules\nmore rules\nand more\n');
   return path.join(dir, 'SKILL.md');
 };
 const SKILL = installSkill(path.join(HOME, '.pi/agent/skills/code-standards'));
@@ -29,9 +29,9 @@ try {
   const ctx = { sessionManager: { buildContextEntries: () => context } };
   const call = (toolName, input) => handlers.tool_call({ toolName, input }, ctx);
   const message = (role, content) => ({ type: 'message', message: { role, content } });
-  const readCall = (file, id = 'r1') => message('assistant', [{ type: 'toolCall', id, name: 'read', arguments: { path: file } }]);
+  const readCall = (file, id = 'r1', args = {}) => message('assistant', [{ type: 'toolCall', id, name: 'read', arguments: { path: file, ...args } }]);
   const readSkill = readCall(SKILL);
-  const readResult = (isError, id = 'r1') => ({ type: 'message', message: { role: 'toolResult', toolCallId: id, toolName: 'read', content: [], isError } });
+  const readResult = (isError, id = 'r1', extra = {}) => ({ type: 'message', message: { role: 'toolResult', toolCallId: id, toolName: 'read', content: [], isError, ...extra } });
   // reads(...files): each file read successfully.
   const reads = (...files) => files.flatMap((file, i) => [readCall(file, `m${i}`), readResult(false, `m${i}`)]);
   assert.equal(call('write', { path: 'notes.md' }), undefined, 'non-code files pass');
@@ -74,6 +74,31 @@ try {
   assert.equal(call('edit', { path: 'src/app.pyi' }), undefined, 'a .pyi stub is Python');
   context = [readSkill, readResult(false), ...reads(path.join(HOME, '.claude/skills/code-standards/typescript.md'), '/cache/plugin/skills/code-standards/typescript.md')];
   assert.equal(call('edit', { path: 'src/app.ts' })?.block, true, "another harness's or a plugin's copy of a module does not count");
+  // The module must be the installed copy, read whole from line 1.
+  const pyEdit = (entries, cwd) => {
+    context = [readSkill, readResult(false), ...entries];
+    return handlers.tool_call({ toolName: 'edit', input: { path: 'src/app.py' } }, { ...ctx, cwd });
+  };
+  const readOf = (file, args = {}, extra = {}, id = 'x1') => [readCall(file, id, args), readResult(false, id, extra)];
+  const piDir = path.dirname(piModule('python'));
+  assert.equal(pyEdit(readOf(path.join(TMP, 'proj/.pi/agent/skills/code-standards/python.md')))?.block, true, 'a project-local copy does not count');
+  assert.equal(pyEdit(readOf('/other/home/.pi/agent/skills/code-standards/python.md'))?.block, true, "another home's copy does not count");
+  assert.equal(pyEdit(readOf('~/.pi/agent/skills/code-standards/python.md')), undefined, 'a ~/ path to the installed module counts');
+  assert.equal(pyEdit(readOf(`${piDir}/./python.md`)), undefined, 'an unnormalized path to the installed module counts');
+  assert.equal(pyEdit(readOf('./python.md'), piDir), undefined, 'a relative path resolves against the cwd');
+  assert.equal(pyEdit(readOf('../code-standards/python.md'), piDir), undefined, 'a .. path to the installed module counts');
+  assert.equal(pyEdit(readOf(piModule('python'), { offset: 1, limit: 1 }))?.block, true, 'a heading-only read does not count');
+  assert.equal(pyEdit(readOf(piModule('python'), { offset: 2 }))?.block, true, 'a read from below line 1 does not count, even to the end');
+  assert.equal(pyEdit(readOf(piModule('python'), {}, { details: { truncation: { truncated: true } } }))?.block, true, 'a truncated read does not count');
+  const notice = (text) => ({ content: [{ type: 'text', text: `rules\n\n${text}` }] });
+  assert.equal(pyEdit(readOf(piModule('python'), {}, notice('[1 more line in file. Use offset=3 to continue.]')))?.block, true, 'a read ending in a continuation notice does not count');
+  assert.equal(pyEdit(readOf(piModule('python'), {}, notice('[Showing lines 1-2000 of 2101. Use offset=2001 to continue.]')))?.block, true, 'a read ending in a truncation notice does not count');
+  assert.equal(pyEdit(readOf(piModule('python'), { offset: 1, limit: 200 })), undefined, 'a limit that reaches the end of the module counts');
+  assert.equal(pyEdit([...readOf(piModule('python'), { limit: 1 }), ...readOf(piModule('python'), {}, {}, 'x2')]), undefined, 'a complete read after a partial one counts');
+  context = [readSkill, readResult(false), ...readOf(piModule('typescript'), { limit: 1 })];
+  assert.equal(call('edit', { path: 'src/app.ts' })?.block, true, 'a partial typescript.md read does not count');
+  context = [readSkill, readResult(false), ...reads(piModule('python')), ...readOf(piModule('testing'), { limit: 1 }, {}, 'x3')];
+  assert.equal(call('write', { path: 'tests/test_app.py' })?.block, true, 'a partial testing.md read does not count');
   context = [{ type: 'compaction', summary: 'earlier work' }];
   assert.equal(call('edit', { path: 'src/app.ts' })?.block, true, 'compaction that dropped the read requires it again');
   context = [message('user', [{ type: 'text', text: '<skill name="code-standards" location="x">\nrules\n</skill>' }]), ...reads(piModule('typescript'))];
@@ -97,7 +122,9 @@ try {
   const toolResult = (isError = false, id = 't1') => JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: id, is_error: isError }] } });
   const loads = (...lines) => `${lines.join('\n')}\n`;
   // readsOf(...files): each file read successfully.
-  const readsOf = (...files) => files.flatMap((file, i) => [toolUse('Read', { file_path: file }, `m${i}`), toolResult(false, `m${i}`)]);
+  // A Read result as Claude Code records it: the lines returned, out of the file's total.
+  const fileRead = (file, id, read = {}) => JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: id }] }, toolUseResult: { file: { filePath: file, startLine: 1, numLines: 3, totalLines: 3, ...read } } });
+  const readsOf = (...files) => files.flatMap((file, i) => [toolUse('Read', { file_path: file }, `m${i}`), fileRead(file, `m${i}`)]);
   const skillLoad = [toolUse('Skill', { skill: 'code-standards' }), toolResult()];
   fs.writeFileSync(transcript, `${JSON.stringify({ message: { content: 'mentions code-standards/SKILL.md in prose' } })}\n`);
   assert.equal(run(edit('README.md')), 0, 'non-code files pass');
@@ -137,6 +164,24 @@ try {
   assert.equal(run(edit('src/app.test.ts')), 0, 'a TypeScript test passes with typescript.md and testing.md read');
   fs.writeFileSync(transcript, loads(...skillLoad, ...readsOf(path.join(HOME, '.pi/agent/skills/code-standards/typescript.md'), '/cache/plugin/skills/code-standards/typescript.md')));
   assert.equal(run(edit('src/app.ts')), 2, "another harness's or a plugin's copy of a module does not count");
+  // The module must be the installed copy, read whole from line 1.
+  const claudePyEdit = (...lines) => { fs.writeFileSync(transcript, loads(...skillLoad, ...lines)); return run(edit('src/app.py')); };
+  const claudeReadOf = (file, read, shown = file) => [toolUse('Read', { file_path: file }, 'x1'), fileRead(shown, 'x1', read)];
+  const claudeDir = path.dirname(claudeModule('python'));
+  assert.equal(claudePyEdit(...claudeReadOf(path.join(TMP, 'proj/.claude/skills/code-standards/python.md'))), 2, 'a project-local copy does not count');
+  assert.equal(claudePyEdit(...claudeReadOf('/other/home/.claude/skills/code-standards/python.md')), 2, "another home's copy does not count");
+  assert.equal(claudePyEdit(...claudeReadOf(`${claudeDir}/./python.md`, {}, claudeModule('python'))), 0, 'an unnormalized path to the installed module counts');
+  assert.equal(claudePyEdit(...claudeReadOf(claudeModule('python'), {}, '/other/python.md')), 2, 'a result for another file does not count');
+  assert.equal(claudePyEdit(...claudeReadOf(claudeModule('python'), { numLines: 1 })), 2, 'a heading-only read does not count');
+  assert.equal(claudePyEdit(...claudeReadOf(claudeModule('python'), { startLine: 2, numLines: 2 })), 2, 'a read from below line 1 does not count');
+  assert.equal(claudePyEdit(toolUse('Read', { file_path: claudeModule('python') }, 'x1'), toolResult(false, 'x1')), 2, 'a result without line coverage does not count');
+  assert.equal(claudePyEdit(...claudeReadOf(claudeModule('python'), { numLines: 1 }), ...readsOf(claudeModule('python'))), 0, 'a complete read after a partial one counts');
+  const relativeRead = JSON.stringify({ cwd: claudeDir, message: { content: [{ type: 'tool_use', id: 'x1', name: 'Read', input: { file_path: './python.md' } }] } });
+  assert.equal(claudePyEdit(relativeRead, fileRead(claudeModule('python'), 'x1')), 0, "a relative path resolves against the entry's cwd");
+  fs.writeFileSync(transcript, loads(...skillLoad, ...claudeReadOf(claudeModule('typescript'), { numLines: 1 })));
+  assert.equal(run(edit('src/app.ts')), 2, 'a partial typescript.md read does not count');
+  fs.writeFileSync(transcript, loads(...skillLoad, ...readsOf(claudeModule('python')), ...claudeReadOf(claudeModule('testing'), { numLines: 1 })));
+  assert.equal(run(edit('tests/test_app.py')), 2, 'a partial testing.md read does not count');
   fs.writeFileSync(transcript, loads(toolUse('Read', { file_path: '/h/.claude/skills/code-standards/SKILL.md' }), toolResult(), ...readsOf(claudeModule('typescript'))));
   assert.equal(run(edit('src/app.ts')), 0, 'reading SKILL.md passes');
   const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary' });

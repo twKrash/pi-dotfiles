@@ -6,8 +6,7 @@ Part of the `code-standards` skill. Read it with `SKILL.md` when the change has 
   and type checker configuration. Keep them green; never weaken their configuration to pass.
 - Prefer simple, explicit, idiomatic Python: plain functions and modules first. Use
   `Protocol`, ABCs, registries or factories only at a real interchangeable implementation boundary.
-- Use immutable value objects (`@dataclass(frozen=True)`, frozen models) for durable
-  identities, protocol facts and validated domain data when mutation is not part of the contract.
+- Build those immutable value objects with `@dataclass(frozen=True)` or frozen models.
 - Type public functions and module interfaces.
 - Raise specific exceptions and catch narrowly. Never write a bare `except:` or an
   `except Exception` that swallows the error.

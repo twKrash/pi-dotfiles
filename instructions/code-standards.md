@@ -36,6 +36,8 @@ module, and `testing.md` for a test file.
 - Keep one source of truth for validation, canonicalization, serialization, identity and
   protocol semantics. Do not repeat the same semantic transformation in several modules.
 - Model data so illegal states cannot be represented, rather than checking at runtime in many places.
+- Prefer immutable value objects for durable identities, protocol facts, and validated domain data
+  when mutation is not part of the contract.
 - Keep file access, subprocesses, parsing, encoding, validation, policy, state transitions,
   external effects and presentation apart when they change for different reasons.
 - Pass components the narrowest data they need, not broad state or context objects.
