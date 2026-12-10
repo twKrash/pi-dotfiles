@@ -224,13 +224,22 @@ done
 } >"$TMP/expected-skill.md"
 cmp "$TMP/expected-skill.md" "$H/.pi/agent/skills/prompt-engineering/SKILL.md"
 # code-standards: one source, a skill per selected harness; instructions only point to it.
-{
-  printf '%s\n' '---' 'name: code-standards' \
-    'description: Design, Python, TypeScript, testing and module-size standards. Use whenever writing, editing, reviewing, or refactoring Python or TypeScript code, including as a subagent.' '---' ''
-  cat "$ROOT/instructions/code-standards.md"
-} >"$TMP/expected-code-standards.md"
-cmp "$TMP/expected-code-standards.md" "$H/.pi/agent/skills/code-standards/SKILL.md"
-cmp "$TMP/expected-code-standards.md" "$H/.claude/skills/code-standards/SKILL.md"
+# check_code_standards DIR: SKILL.md names its modules by DIR, and every module is installed next to it.
+check_code_standards() {
+  {
+    printf '%s\n' '---' 'name: code-standards' \
+      'description: Design, Python, TypeScript, testing and module-size standards, split into modules you load per language. Use whenever writing, editing, reviewing, or refactoring Python or TypeScript code, including as a subagent.' '---' ''
+    sed "s|\${CLAUDE_SKILL_DIR}|$1|g" "$ROOT/instructions/code-standards.md"
+  } >"$TMP/expected-code-standards.md"
+  cmp "$TMP/expected-code-standards.md" "$1/SKILL.md"
+  # The immutable-value-object rule is language-neutral, so it stays in the core, not only in python.md.
+  grep -Fq 'Prefer immutable value objects for durable identities' "$1/SKILL.md"
+  for module in "$ROOT"/instructions/code-standards/*.md; do
+    cmp "$module" "$1/$(basename "$module")"
+  done
+}
+check_code_standards "$H/.pi/agent/skills/code-standards"
+check_code_standards "$H/.claude/skills/code-standards"
 for file in .pi/agent/AGENTS.md .claude/CLAUDE.md; do
   grep -Fq 'load the `code-standards` skill' "$H/$file"
   if grep -q 'PEP 8' "$H/$file"; then exit 1; fi
@@ -407,7 +416,7 @@ if grep -qi 'handoff note\|^## Handoffs' "$C/.codex/AGENTS.md"; then exit 1; fi
 if grep -q 'pi-subagents\|codemode' "$C/.codex/AGENTS.md"; then exit 1; fi
 # Codex gets the code-standards skill its instructions point to.
 grep -Fq 'load the `code-standards` skill' "$C/.codex/AGENTS.md"
-cmp "$TMP/expected-code-standards.md" "$C/.codex/skills/code-standards/SKILL.md"
+check_code_standards "$C/.codex/skills/code-standards"
 test ! -e "$C/.claude"
 test ! -e "$C/.config/zsh/functions/headroom-claude.zsh"
 node - "$C/.pi/agent/settings.json" <<'NODE'

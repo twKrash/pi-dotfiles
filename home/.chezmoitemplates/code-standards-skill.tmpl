@@ -1,7 +1,9 @@
-{{- /* code-standards skill for every harness that loads skills; body is instructions/code-standards.md. */ -}}
+{{- /* code-standards skill for every harness that loads skills; body is instructions/code-standards.md, modules are
+instructions/code-standards/*.md installed next to it. Only Claude Code substitutes ${CLAUDE_SKILL_DIR}, so every
+harness gets the absolute directory this SKILL.md is installed in. */ -}}
 ---
 name: code-standards
-description: Design, Python, TypeScript, testing and module-size standards. Use whenever writing, editing, reviewing, or refactoring Python or TypeScript code, including as a subagent.
+description: Design, Python, TypeScript, testing and module-size standards, split into modules you load per language. Use whenever writing, editing, reviewing, or refactoring Python or TypeScript code, including as a subagent.
 ---
 
-{{ include "../instructions/code-standards.md" -}}
+{{ include "../instructions/code-standards.md" | replace "${CLAUDE_SKILL_DIR}" (dir .chezmoi.targetFile) -}}
