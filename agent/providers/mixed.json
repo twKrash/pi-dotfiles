@@ -26,6 +26,10 @@
       "kapisch-reviewer": {
         "model": "openai/gpt-6.3-astra",
         "thinking": "high"
+      },
+      "general-purpose": {
+        "model": "claude-bridge/claude-haiku-5-5",
+        "thinking": "low"
       }
     }
   }
