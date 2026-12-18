@@ -1,0 +1,32 @@
+{
+  "defaultProvider": "claude-bridge",
+  "defaultModel": "claude-sonnet-5-5",
+  "subagents": {
+    "agentOverrides": {
+      "delegate": {
+        "model": "claude-bridge/claude-sonnet-5-5",
+        "thinking": "medium"
+      },
+      "scout": {
+        "model": "openai/gpt-6-luna",
+        "thinking": "low"
+      },
+      "worker": {
+        "model": "claude-bridge/claude-sonnet-5-5",
+        "thinking": "medium"
+      },
+      "reviewer": {
+        "model": "openai/gpt-6.1-sol",
+        "thinking": "high"
+      },
+      "oracle": {
+        "model": "openai/gpt-6.3-astra",
+        "thinking": "high"
+      },
+      "kapisch-reviewer": {
+        "model": "openai/gpt-6.3-astra",
+        "thinking": "high"
+      }
+    }
+  }
+}
