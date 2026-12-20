@@ -5,6 +5,9 @@
 //                             full gates on the staged Python/TypeScript files; marks the staged tree as gated.
 //                             mutator runs only on the staged changed lines; --mutate-all runs every line.
 //                             Either way, accepted lines (see accept) are skipped.
+//                             Python coverage must end up as an LCOV file at target/coverage/**/lcov.info or
+//                             coverage/**/lcov.info (mutator reads no other path); the run fails, and the commit
+//                             stays blocked, when mutator finds no coverage for a file or cannot run its tests.
 //   code-gates accept <file>:<line> <needs-test|equivalent> [note]
 //                             record a surviving mutant's line so mutator stops rerunning it while the
 //                             line's text is unchanged
@@ -12,7 +15,7 @@
 //                             files that have not been gated
 //   code-gates doctor         exit 1 with the setup commands for missing tools, the hook and the git ignore
 'use strict';
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -38,6 +41,22 @@ const INSTALL = [
 ];
 
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', maxBuffer: 64 << 20, ...options });
+// Runs a long tool with its output shown as it arrives and also returned for scanning. A stop signal sent
+// to code-gates is passed on, so killing a stale run also stops the tool and its test workers' parent.
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const runLive = (command, args, options) => new Promise((resolve) => {
+  const child = spawn(command, args, { ...options, stdio: ['inherit', 'pipe', 'pipe'] });
+  let output = '';
+  const forward = (stream, sink) => stream.on('data', (chunk) => { sink.write(chunk); output += chunk; });
+  forward(child.stdout, process.stdout);
+  forward(child.stderr, process.stderr);
+  const stops = STOP_SIGNALS.map((signal) => [signal, () => child.kill(signal)]);
+  stops.forEach(([signal, stop]) => process.on(signal, stop));
+  child.on('close', (status, signal) => {
+    stops.forEach(([name, stop]) => process.off(name, stop));
+    resolve({ status: status ?? 1, signal, output });
+  });
+});
 const git = (cwd, ...args) => {
   const result = run('git', args, { cwd });
   return result.status === 0 ? result.stdout.trim() : undefined;
@@ -176,12 +195,13 @@ const absoluteCommand = (repo, command) => {
 };
 
 // mutator once per file, on that file's selected lines; coverage is computed once and then reused.
-function mutate(repo, files, args, withOption) {
+async function mutate(repo, files, args, withOption) {
   const commandOption = (name) => withOption(name, []).map((value, i) => (i ? absoluteCommand(repo, value) : value));
   const accepted = acceptedLines(repo);
   const all = args.includes('--mutate-all');
   let ran = false;
   let status = 0;
+  const problems = [];
   const summary = [];
   for (const file of files) {
     const text = fs.readFileSync(path.join(repo, file), 'utf8').split('\n');
@@ -192,20 +212,27 @@ function mutate(repo, files, args, withOption) {
     const skipped = candidates.length - lines.length;
     summary.push(`${file}: ${lines.length} line(s)${skipped ? `, ${skipped} accepted skipped` : ''}`);
     if (!lines.length) continue;
-    // Without --coverage-command mutator's own coverage run can find nothing, leaving no site to run and a passing result.
+    // Without readable coverage mutator marks every site uncovered, runs none and still exits 0; the output says so.
     const toolArgs = [...commandOption('--test-command'), ...(all ? ['--mutate-all'] : []),
       ...(ran ? ['--reuse-coverage'] : commandOption('--coverage-command')),
       '--lines', lines.sort((a, b) => a - b).join(','), path.join(repo, file)];
-    const result = run('mutator', toolArgs, { cwd: repo, stdio: 'inherit' }).status;
+    const tool = await runLive('mutator', toolArgs, { cwd: repo });
+    const result = tool.status;
     ran = true;
+    if (tool.signal) {
+      problems.push(`mutator was stopped by ${tool.signal}`);
+      break;
+    }
+    if (/^No coverage data for /m.test(tool.output)) problems.push(`mutator found no coverage for ${file}; its sites were not mutated`);
     // Report the worst outcome: 2 (baseline failed) or 1 (usage) outrank 3 (survivors).
     if (result !== 0 && (status === 0 || status === 3)) status = result;
   }
+  if (status === 1 || status === 2) problems.push(`mutator exit ${status}: ${status === 2 ? 'the baseline tests failed' : 'usage error'}`);
   console.log(`mutator lines: ${summary.join('; ')}`);
-  return `mutator exit ${ran ? status : 'skipped (no lines to mutate)'}`;
+  return { status: `mutator exit ${ran ? status : 'skipped (no lines to mutate)'}`, problems };
 }
 
-function gate(args) {
+async function gate(args) {
   const missing = missingTools();
   if (missing.length) return doctor();
   const state = stagedState(process.cwd());
@@ -229,13 +256,21 @@ function gate(args) {
   console.log('\n## crapper');
   const crap = run('crapper', [...withOption('--coverage-command', []), ...files], { cwd: state.repo, stdio: 'inherit' });
   const statuses = [`dryer exit ${dry.status}`, `crapper exit ${crap.status}`];
+  let problems = [];
   if (!args.includes('--no-mutator')) {
     console.log('\n## mutator');
-    statuses.push(mutate(state.repo, state.files, args, withOption));
+    const mutated = await mutate(state.repo, state.files, args, withOption);
+    statuses.push(mutated.status);
+    problems = mutated.problems;
+  }
+  console.log(`\ncode-gates: ran on ${state.files.length} staged file(s) (${statuses.join(', ')}${args.includes('--no-mutator') ? ', mutator skipped' : ''}).`);
+  // No marker: the staged tree stays ungated, so the commit gate keeps blocking until a valid run.
+  if (problems.length) {
+    console.log(`code-gates: FAILED, no valid mutation result:\n  ${[...new Set(problems)].join('\n  ')}\n  Python coverage must be an LCOV file under target/coverage/ (see the usage in this script).`);
+    return 1;
   }
   fs.mkdirSync(path.dirname(markerOf(state)), { recursive: true });
   fs.writeFileSync(markerOf(state), `${state.repo}\n`);
-  console.log(`\ncode-gates: ran on ${state.files.length} staged file(s) (${statuses.join(', ')}${args.includes('--no-mutator') ? ', mutator skipped' : ''}).`);
   console.log('Report these results to the user before committing; justify any exception.');
   return 0;
 }
@@ -285,4 +320,4 @@ if (!commands[command]) {
   console.error('usage: code-gates quick <file> | run [--no-mutator] [--mutate-all] [--test-command C] [--coverage-command C] | accept <file>:<line> <needs-test|equivalent> [note] | check | doctor');
   process.exit(2);
 }
-process.exit(commands[command]());
+Promise.resolve(commands[command]()).then((code) => process.exit(code));
