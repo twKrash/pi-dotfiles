@@ -1,6 +1,6 @@
 // Behavior of code-gates and its Pi/Claude hooks, against fake tools: node tests/code-gates.mjs
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -174,6 +174,42 @@ try {
   fs.writeFileSync(LOG, '');
   gates(['run', '--mutate-all']);
   assert.match(log(), new RegExp(`^mutator --mutate-all --lines 1,2,3 ${REPO}/lines.py$`, 'm'), '--mutate-all mutates every line');
+  // a mutator run that mutated nothing, or could not run its tests, is a failed run and leaves the tree ungated
+  fs.writeFileSync(path.join(REPO, 'more.py'), 'd = 4\ne = 5\n');
+  sh('git add more.py');
+  for (const [body, pattern] of [
+    ['echo "No coverage data for $PWD/more.py; its sites are uncovered." >&2', /found no coverage for .*more\.py/],
+    ['printf partial; echo "No coverage data for $PWD/more.py; its sites are uncovered." >&2', /found no coverage for .*more\.py/],
+    ['exit 2', /mutator exit 2 for more\.py/],
+    ['exit 127', /mutator exit 127 for more\.py/],
+  ]) {
+    fake('mutator', body);
+    const failed = gates(['run']);
+    assert.equal(failed.status, 1, 'run fails without a valid mutation result');
+    assert.match(failed.out, pattern, 'the failure says why');
+    assert.equal(gates(['check']).status, 1, 'a failed run does not gate the staged tree');
+  }
+  // mutator output is shown while it runs, and stopping code-gates stops mutator too
+  fake('mutator', 'echo $$ >"$PWD/.mutator-pid"; echo started; exec sleep 30');
+  const live = spawn(CODE_GATES, ['run'], { cwd: REPO, env: env(WITH_TOOLS) });
+  let liveOut = '';
+  const started = new Promise((resolve) => live.stdout.on('data', (chunk) => {
+    liveOut += chunk;
+    if (liveOut.includes('started')) resolve();
+  }));
+  const closed = new Promise((resolve) => live.on('close', (status) => resolve(status)));
+  await started;
+  live.kill('SIGTERM');
+  assert.equal(await closed, 1, 'a stopped run fails');
+  assert.match(liveOut, /mutator was stopped by SIGTERM/, 'the stop is reported');
+  assert.equal(sh('kill -0 $(cat .mutator-pid) 2>/dev/null').status, 1, 'stopping code-gates stops mutator');
+  fs.rmSync(path.join(REPO, '.mutator-pid'));
+  assert.equal(gates(['check']).status, 1, 'a stopped run does not gate the staged tree');
+  fake('mutator', 'exit 3');
+  assert.equal(gates(['run']).status, 0, 'surviving mutants (exit 3) are reported, not a failed run');
+  fake('mutator', 'true');
+  fs.writeFileSync(path.join(REPO, 'more.py'), 'd = 4\n');
+  sh('git add more.py');
   fs.writeFileSync(LOG, '');
   gates(['run', '--test-command', '.venv/bin/pytest -q', '--coverage-command', '.venv/bin/coverage run']);
   assert.match(log(), new RegExp(`^mutator --test-command ${REPO}/.venv/bin/pytest -q --coverage-command ${REPO}/.venv/bin/coverage run --lines 2 ${REPO}/lines.py$`, 'm'), 'mutator gets --coverage-command, and relative executables become absolute');
