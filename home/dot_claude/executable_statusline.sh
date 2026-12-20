@@ -50,9 +50,13 @@ tok="tok $(k "$in_tok")↑ $(k "$out_tok")↓"
 
 ctx=""
 ctx_pct=$(j '.context_window.used_percentage'); ctx_size=$(j '.context_window.context_window_size')
+# used_percentage is already relative to the autocompact window, but context_window_size is the full model window: label with the smaller one
+acw=$(jq -r --arg m "$mid" '.modelSettings[$m].autoCompactWindow // .autoCompactWindow // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" 2>/dev/null)
 if [ -n "$ctx_pct" ]; then
+  lim_size=$ctx_size
+  [ -n "$acw" ] && [ -n "$ctx_size" ] && [ "$acw" -lt "$ctx_size" ] && lim_size=$acw
   ctx="ctx $(c "$(lvl "$ctx_pct" 70 85)" "$(printf '%.0f' "$ctx_pct")%")"
-  [ -n "$ctx_size" ] && ctx+=" of $(k "$ctx_size")"
+  [ -n "$lim_size" ] && ctx+=" of $(k "$lim_size")"
 fi
 
 cache=""
