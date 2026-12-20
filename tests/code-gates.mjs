@@ -178,8 +178,10 @@ try {
   fs.writeFileSync(path.join(REPO, 'more.py'), 'd = 4\ne = 5\n');
   sh('git add more.py');
   for (const [body, pattern] of [
-    ['echo "No coverage data for $PWD/more.py; its sites are uncovered."', /found no coverage for .*more\.py/],
-    ['exit 2', /exit 2: the baseline tests failed/],
+    ['echo "No coverage data for $PWD/more.py; its sites are uncovered." >&2', /found no coverage for .*more\.py/],
+    ['printf partial; echo "No coverage data for $PWD/more.py; its sites are uncovered." >&2', /found no coverage for .*more\.py/],
+    ['exit 2', /mutator exit 2 for more\.py/],
+    ['exit 127', /mutator exit 127 for more\.py/],
   ]) {
     fake('mutator', body);
     const failed = gates(['run']);
@@ -188,7 +190,7 @@ try {
     assert.equal(gates(['check']).status, 1, 'a failed run does not gate the staged tree');
   }
   // mutator output is shown while it runs, and stopping code-gates stops mutator too
-  fake('mutator', 'echo started; echo $$ >"$PWD/.mutator-pid"; exec sleep 30');
+  fake('mutator', 'echo $$ >"$PWD/.mutator-pid"; echo started; exec sleep 30');
   const live = spawn(CODE_GATES, ['run'], { cwd: REPO, env: env(WITH_TOOLS) });
   let liveOut = '';
   const started = new Promise((resolve) => live.stdout.on('data', (chunk) => {

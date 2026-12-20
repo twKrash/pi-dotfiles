@@ -45,16 +45,20 @@ const run = (command, args, options = {}) => spawnSync(command, args, { encoding
 // to code-gates is passed on, so killing a stale run also stops the tool and its test workers' parent.
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const runLive = (command, args, options) => new Promise((resolve) => {
-  const child = spawn(command, args, { ...options, stdio: ['inherit', 'pipe', 'pipe'] });
-  let output = '';
-  const forward = (stream, sink) => stream.on('data', (chunk) => { sink.write(chunk); output += chunk; });
-  forward(child.stdout, process.stdout);
-  forward(child.stderr, process.stderr);
-  const stops = STOP_SIGNALS.map((signal) => [signal, () => child.kill(signal)]);
+  // A piped Python tool buffers its stdout in blocks unless told not to.
+  const child = spawn(command, args, { ...options, env: { ...process.env, PYTHONUNBUFFERED: '1' }, stdio: ['inherit', 'pipe', 'pipe'] });
+  // Kept per stream, so a partial line on one cannot hide a line start on the other.
+  const output = { stdout: '', stderr: '' };
+  const forward = (name, sink) => child[name].on('data', (chunk) => { sink.write(chunk); output[name] += chunk; });
+  forward('stdout', process.stdout);
+  forward('stderr', process.stderr);
+  // A tool that traps the signal and exits with a code still ends a stopped run.
+  let received;
+  const stops = STOP_SIGNALS.map((signal) => [signal, () => { received = signal; child.kill(signal); }]);
   stops.forEach(([signal, stop]) => process.on(signal, stop));
   child.on('close', (status, signal) => {
     stops.forEach(([name, stop]) => process.off(name, stop));
-    resolve({ status: status ?? 1, signal, output });
+    resolve({ status: status ?? 1, signal: signal ?? received, output: `${output.stdout}\n${output.stderr}` });
   });
 });
 const git = (cwd, ...args) => {
@@ -219,15 +223,19 @@ async function mutate(repo, files, args, withOption) {
     const tool = await runLive('mutator', toolArgs, { cwd: repo });
     const result = tool.status;
     ran = true;
+    // Report the worst outcome: any failure outranks 3 (survivors).
+    if (result !== 0 && (status === 0 || status === 3)) status = result;
     if (tool.signal) {
       problems.push(`mutator was stopped by ${tool.signal}`);
       break;
     }
-    if (/^No coverage data for /m.test(tool.output)) problems.push(`mutator found no coverage for ${file}; its sites were not mutated`);
-    // Report the worst outcome: 2 (baseline failed) or 1 (usage) outrank 3 (survivors).
-    if (result !== 0 && (status === 0 || status === 3)) status = result;
+    if (/^No coverage data for /m.test(tool.output)) {
+      problems.push(`mutator found no coverage for ${file}, so its sites were not mutated; it reads LCOV from target/coverage/**/lcov.info or coverage/**/lcov.info`);
+    }
+    // Only 0 (clean) and 3 (survivors) are results; any other code (usage, failed baseline, a test or
+    // coverage command that failed or could not start) means mutator did not mutate.
+    if (result !== 0 && result !== 3) problems.push(`mutator exit ${result} for ${file} (see its output above)`);
   }
-  if (status === 1 || status === 2) problems.push(`mutator exit ${status}: ${status === 2 ? 'the baseline tests failed' : 'usage error'}`);
   console.log(`mutator lines: ${summary.join('; ')}`);
   return { status: `mutator exit ${ran ? status : 'skipped (no lines to mutate)'}`, problems };
 }
@@ -266,7 +274,7 @@ async function gate(args) {
   console.log(`\ncode-gates: ran on ${state.files.length} staged file(s) (${statuses.join(', ')}${args.includes('--no-mutator') ? ', mutator skipped' : ''}).`);
   // No marker: the staged tree stays ungated, so the commit gate keeps blocking until a valid run.
   if (problems.length) {
-    console.log(`code-gates: FAILED, no valid mutation result:\n  ${[...new Set(problems)].join('\n  ')}\n  Python coverage must be an LCOV file under target/coverage/ (see the usage in this script).`);
+    console.log(`code-gates: FAILED, no valid mutation result:\n  ${[...new Set(problems)].join('\n  ')}`);
     return 1;
   }
   fs.mkdirSync(path.dirname(markerOf(state)), { recursive: true });
