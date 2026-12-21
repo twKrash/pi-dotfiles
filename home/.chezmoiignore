@@ -10,7 +10,7 @@ ai/**
 .claude/**
 .config/zsh/functions/headroom-claude.zsh
 {{- end }}
-{{- /* With org_workflow the organization's plugins (for example Entrix's entrix-dev-workflow) ship these; a second copy makes every hook fire twice. */ -}}
+{{- /* With org_workflow the organization's plugins (for example Entrix's entrix-dev-workflow) ship these, to pi through a local bridge; a second copy makes every hook fire twice. */ -}}
 {{- if get . "org_workflow" }}
 .claude/skills/code-standards
 .claude/skills/code-standards/**
@@ -18,6 +18,12 @@ ai/**
 .claude/hooks/code-standards-guard.mjs
 .claude/hooks/review-gate-hook.mjs
 .claude/hooks/review-gate-core.mjs
+.pi/agent/skills/code-standards
+.pi/agent/skills/code-standards/**
+.pi/agent/extensions/code-standards-guard.js
+.pi/agent/extensions/code-gates.js
+.pi/agent/extensions/review-gate
+.pi/agent/extensions/review-gate/**
 {{- end }}
 {{- if not (has "codex" .harnesses) }}
 .codex/**

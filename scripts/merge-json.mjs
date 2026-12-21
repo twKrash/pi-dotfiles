@@ -9,6 +9,9 @@ if (!['settings', 'mcp', 'pi-goal', 'pi-lens', 'claude', 'permission'].includes(
   process.exit(2);
 }
 const targetPath = 'current file';
+// org_workflow (chezmoi data): the organization's plugins supply the dev workflow (guard, gates, review gate).
+const ORG_WORKFLOW = process.env.PI_DOTFILES_ORG_WORKFLOW === '1';
+const ORG_REPLACED_EXTENSIONS = ['~/.pi/agent/extensions/code-standards-guard.js', '~/.pi/agent/extensions/code-gates.js'];
 function readJson(file) {
   const text = fs.readFileSync(file, 'utf8');
   try { return JSON.parse(text); }
@@ -111,6 +114,10 @@ function tightenPermission(local, repo) {
       // The code-standards guard must reach subagents: repo extension and skill entries are added to
       // existing local lists (keeping every local entry) before the defaults merge compares them.
       const addMissing = (local, repo) => [...new Set([...local, ...repo])];
+      // An org_workflow machine gets the guard and code-gates from the organization's plugins instead.
+      if (ORG_WORKFLOW && Array.isArray(source.subagents.defaultSubagentOnlyExtensions)) {
+        source.subagents.defaultSubagentOnlyExtensions = source.subagents.defaultSubagentOnlyExtensions.filter((ext) => !ORG_REPLACED_EXTENSIONS.includes(ext));
+      }
       const repoExtensions = source.subagents.defaultSubagentOnlyExtensions;
       if (Array.isArray(repoExtensions) && Array.isArray(next.subagents.defaultSubagentOnlyExtensions)) {
         next.subagents.defaultSubagentOnlyExtensions = addMissing(next.subagents.defaultSubagentOnlyExtensions, repoExtensions);
@@ -159,7 +166,7 @@ function tightenPermission(local, repo) {
     mergeDefaults(next, defaults);
     // An org_workflow machine gets these hooks from the organization's plugins; adding them too would run each twice.
     // Skipping them all assumes those plugins ship every repo Claude hook; a new one it lacks needs its own rule.
-    const repoHooks = process.env.PI_DOTFILES_SKIP_CLAUDE_HOOKS === '1' ? {} : hooks ?? {};
+    const repoHooks = ORG_WORKFLOW ? {} : hooks ?? {};
     // Repo hooks are added once, identified by matcher and command (the same command under another
     // matcher would not fire for the repo's tools); local hooks are never changed or removed.
     for (const [event, groups] of Object.entries(repoHooks)) {
