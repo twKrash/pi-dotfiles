@@ -2,6 +2,7 @@
 {{- if not (semverCompare ">=2.72.0" .chezmoi.version.version) }}{{ fail "pi-dotfiles needs chezmoi >= 2.72.0 (shellQuote)" }}{{ end -}}
 {{- $harnesses := promptMultichoiceOnce . "harnesses" "Harnesses on this machine" (list "pi" "claude" "codex") (list "pi") -}}
 {{- $provider := promptChoiceOnce . "provider" "Pi subagent model profile" (list "none" "claude" "codex" "mixed") "none" -}}
+{{- $orgWorkflow := promptBoolOnce . "org_workflow" "Claude Code gets its dev workflow (code-standards skill and hooks) from the organization's plugins" false -}}
 sourceDir = {{ .chezmoi.workingTree | quote }}
 # Ask before replacing files chezmoi did not write (first adoption) or that were edited locally.
 lessInteractive = true
@@ -9,6 +10,7 @@ lessInteractive = true
 [data]
 harnesses = [{{ range $i, $h := $harnesses }}{{ if $i }}, {{ end }}{{ $h | quote }}{{ end }}]
 provider = {{ $provider | quote }}
+org_workflow = {{ $orgWorkflow }}
 
 [merge]
 command = "nvim"

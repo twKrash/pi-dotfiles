@@ -155,8 +155,11 @@ function tightenPermission(local, repo) {
     // Core instructions forbid harness auto-memory, so this key is enforced, not a default.
     if ('autoMemoryEnabled' in source) next.autoMemoryEnabled = source.autoMemoryEnabled;
     // Add missing repo defaults (plugins, marketplaces, status line); local values win.
-    const { hooks: repoHooks = {}, ...defaults } = source;
+    const { hooks, ...defaults } = source;
     mergeDefaults(next, defaults);
+    // An org_workflow machine gets these hooks from the organization's plugins; adding them too would run each twice.
+    // Skipping them all assumes those plugins ship every repo Claude hook; a new one it lacks needs its own rule.
+    const repoHooks = process.env.PI_DOTFILES_SKIP_CLAUDE_HOOKS === '1' ? {} : hooks ?? {};
     // Repo hooks are added once, identified by matcher and command (the same command under another
     // matcher would not fire for the repo's tools); local hooks are never changed or removed.
     for (const [event, groups] of Object.entries(repoHooks)) {

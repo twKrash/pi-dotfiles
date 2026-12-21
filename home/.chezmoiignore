@@ -10,6 +10,15 @@ ai/**
 .claude/**
 .config/zsh/functions/headroom-claude.zsh
 {{- end }}
+{{- /* With org_workflow the organization's plugins (for example Entrix's entrix-dev-workflow) ship these; a second copy makes every hook fire twice. */ -}}
+{{- if get . "org_workflow" }}
+.claude/skills/code-standards
+.claude/skills/code-standards/**
+.claude/hooks/code-gates-hook.mjs
+.claude/hooks/code-standards-guard.mjs
+.claude/hooks/review-gate-hook.mjs
+.claude/hooks/review-gate-core.mjs
+{{- end }}
 {{- if not (has "codex" .harnesses) }}
 .codex/**
 {{- end }}
