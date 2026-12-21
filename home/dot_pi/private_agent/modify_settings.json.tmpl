@@ -1,4 +1,5 @@
 #!/bin/sh
 # Merge repo defaults (and the chosen subagent profile) into the live file, stdin -> stdout.
 # Local values and keys Pi adds itself are kept.
-exec node {{ joinPath .chezmoi.workingTree "scripts/merge-json.mjs" | shellQuote }} settings {{ joinPath .chezmoi.workingTree "agent/settings.json" | shellQuote }}{{ if ne .provider "none" }} {{ joinPath .chezmoi.workingTree (printf "agent/providers/%s.json" .provider) | shellQuote }}{{ end }}
+# With org_workflow the repo's code-standards guard and code-gates are not added to subagents.
+exec env PI_DOTFILES_ORG_WORKFLOW={{ if get . "org_workflow" }}1{{ else }}0{{ end }} node {{ joinPath .chezmoi.workingTree "scripts/merge-json.mjs" | shellQuote }} settings {{ joinPath .chezmoi.workingTree "agent/settings.json" | shellQuote }}{{ if ne .provider "none" }} {{ joinPath .chezmoi.workingTree (printf "agent/providers/%s.json" .provider) | shellQuote }}{{ end }}

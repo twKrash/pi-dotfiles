@@ -14,7 +14,7 @@ Install the Graphify skill with `graphify install --platform pi` and invoke it a
 
 Use `pi-subagents` for delegated agent work. These Pi rules apply to all configured Pi model profiles, including the Claude-backed profile. Do not use Herdr agent spawns for implementation, review, or other delegation unless the user explicitly requests Herdr or `pi-subagents` is unavailable.
 
-The independent reviewer in the default flow is `kapisch-reviewer` when it is installed, otherwise `reviewer`. Send a `scout` only for a broad, separable lookup (for example every caller of X across services); it returns a summary, not raw output. Do not pass `model` or a thinking suffix to `subagent`: each role's model and thinking come from `subagents.agentOverrides`, set by this machine's provider profile.
+The independent reviewer in the default flow is the one this machine's local instructions name, when they name one; otherwise `kapisch-reviewer` when it is installed, otherwise `reviewer`. Send a `scout` only for a broad, separable lookup (for example every caller of X across services); it returns a summary, not raw output. Do not pass `model` or a thinking suffix to `subagent`: each role's model and thinking come from `subagents.agentOverrides`, set by this machine's provider profile.
 
 Never select the `anthropic` provider (`anthropic/…`) for a subagent or the main session: Claude models run only through `claude-bridge`. Use another provider only when the user or the provider profile names it.
 
