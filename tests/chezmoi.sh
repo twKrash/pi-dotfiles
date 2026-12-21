@@ -49,7 +49,7 @@ for (const name of ['claude', 'codex', 'mixed']) {
   }
 }
 const roles = JSON.parse(fs.readFileSync(`${tmp}/mixed-profile-settings.json`, 'utf8')).subagents.agentOverrides;
-if (roles.worker.model !== 'claude-bridge/claude-sonnet-5-5') throw new Error('Mixed worker profile missing');
+if (roles.worker.model !== 'claude-bridge/claude-sonnet-5-6') throw new Error('Mixed worker profile missing');
 if (roles.oracle.model !== 'openai/gpt-6.3-astra') throw new Error('Mixed oracle profile missing');
 NODE
 
@@ -301,7 +301,7 @@ if (s.packages.filter((pkg) => pkg === 'npm:pi-subagents').length !== 1) throw n
 if (!s.packages.includes('npm:pi-claude-agent-sdk')) throw new Error('Claude SDK package missing');
 if (s.defaultProvider !== 'keep-provider' || s.defaultModel !== 'keep-model') throw new Error('main model defaults changed');
 if (roles.scout.model !== 'claude-bridge/claude-haiku-4-5' || roles.scout.thinking !== 'low') throw new Error('Claude scout profile missing');
-if (roles.oracle.model !== 'claude-bridge/claude-opus-5-5' || roles.oracle.thinking !== 'high') throw new Error('Claude oracle profile missing');
+if (roles.oracle.model !== 'claude-bridge/claude-opus-5-6' || roles.oracle.thinking !== 'high') throw new Error('Claude oracle profile missing');
 if (JSON.stringify(roles.scout.tools) !== JSON.stringify(['read', 'grep'])) throw new Error('scout tools changed');
 if (JSON.stringify(roles.worker.tools) !== JSON.stringify(['read', 'edit', 'write'])) throw new Error('worker tools changed');
 // The code-standards guard reaches subagents: its skill and extension join local lists.
