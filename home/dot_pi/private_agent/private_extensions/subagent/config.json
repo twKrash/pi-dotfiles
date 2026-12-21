@@ -1,6 +1,4 @@
 {
-  "toolActivation": "eager",
-  "toolDescriptionMode": "compact",
   "inlineToolDisplay": "summary",
 
   "pinToolDeclarations": true,
@@ -23,10 +21,6 @@
   "asyncByDefault": true,
   "timeoutMs": 7200000,
   "checkpointBeforeDeadlineMs": 300000,
-  "waitTool": {
-    "enabled": true,
-    "defaultTimeoutMs": 3600000
-  },
   "scheduledRuns": {
     "enabled": false
   },
