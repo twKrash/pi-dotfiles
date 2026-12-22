@@ -1,0 +1,23 @@
+{
+  "batch": {
+    "match": "^(read|grep|find|ls|ctx_search) |^(bash|ctx_execute)\\s+(cd\\s+\\S+\\s*(&&|;|\\n)\\s*)?(rtk\\s+)?(rg|grep|find|ls|cat(?!\\s*>)|head|tail|sed\\s+-n|wc|jq|tree|git\\s+(grep|log|show|diff|status|blame))\\b",
+    "inARow": 4,
+    "max": 3,
+    "text": "Several steps in a row made one read-only call each. Run all the lookups you still need at once: several calls in one message, or one `codemode` script that returns only the lines you need, which also avoids cut output."
+  },
+  "graph": {
+    "match": "^(grep|find) |^(bash|ctx_execute)\\s+(cd\\s+\\S+\\s*(&&|;|\\n)\\s*)?(rtk\\s+)?(rg|grep|find|git\\s+grep)\\b",
+    "needs": "graphify-out/graph.json",
+    "unless": "graphify(?!-out)",
+    "after": 1,
+    "max": 1,
+    "text": "This repo has a code graph. Run `graphify query \"<question>\"` before more text searches, then confirm in the source."
+  },
+  "sdd": {
+    "match": "^subagent .*\"agent\":\"worker\"",
+    "unless": "sdd-flow",
+    "after": 2,
+    "max": 1,
+    "text": "Load the `sdd-flow` skill before splitting implementation across more subagents."
+  }
+}

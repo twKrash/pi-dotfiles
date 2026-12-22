@@ -331,7 +331,7 @@ if (JSON.stringify(roles.worker.tools) !== JSON.stringify(['read', 'edit', 'writ
 // The code-standards guard reaches subagents: its skill and extension join local lists.
 if (JSON.stringify(roles.worker.skills) !== JSON.stringify(['local-skill', 'graphify', 'ponytail', 'code-standards'])) throw new Error('worker skills not extended');
 if (!roles.reviewer.skills.includes('code-standards')) throw new Error('reviewer code-standards skill missing');
-if (JSON.stringify(s.subagents.defaultSubagentOnlyExtensions) !== JSON.stringify(['/local/ext.js', '~/.pi/agent/extensions/code-standards-guard.js', '~/.pi/agent/extensions/code-gates.js', '~/.pi/agent/npm/node_modules/@twkrash/pi-headroom/src/index.ts'])) throw new Error('guard, code-gates and headroom extensions not added');
+if (JSON.stringify(s.subagents.defaultSubagentOnlyExtensions) !== JSON.stringify(['/local/ext.js', '~/.pi/agent/extensions/code-standards-guard.js', '~/.pi/agent/extensions/code-gates.js', '~/.pi/agent/extensions/pi-nudge.js', '~/.pi/agent/npm/node_modules/@twkrash/pi-headroom/src/index.ts'])) throw new Error('guard, code-gates, pi-nudge and headroom extensions not added');
 if (!m.mcpServers.local) throw new Error('unrelated MCP server removed');
 if (!m.mcpServers.context7?.url) throw new Error('Context7 missing');
 NODE
@@ -370,6 +370,8 @@ cmp "$ROOT/home/dot_local/bin/executable_code-gates" "$H/.local/bin/code-gates"
 test -x "$H/.claude/hooks/code-gates-hook.mjs"
 cmp "$ROOT/home/dot_claude/hooks/executable_code-gates-hook.mjs" "$H/.claude/hooks/code-gates-hook.mjs"
 cmp "$ROOT/home/dot_pi/private_agent/private_extensions/code-gates.js" "$H/.pi/agent/extensions/code-gates.js"
+cmp "$ROOT/home/dot_pi/private_agent/private_extensions/pi-nudge.js" "$H/.pi/agent/extensions/pi-nudge.js"
+cmp "$ROOT/home/dot_config/pi-nudge/create_config.json" "$H/.config/pi-nudge/config.json"
 test -x "$H/.claude/hooks/code-standards-guard.mjs"
 cmp "$ROOT/home/dot_claude/hooks/executable_code-standards-guard.mjs" "$H/.claude/hooks/code-standards-guard.mjs"
 cmp "$ROOT/home/dot_pi/private_agent/private_extensions/code-standards-guard.js" "$H/.pi/agent/extensions/code-standards-guard.js"
@@ -381,13 +383,15 @@ cmp "$ROOT/home/dot_claude/executable_statusline.sh" "$H/.claude/statusline.sh"
 # The Headroom wrapper for claude ships with the claude harness only.
 cmp "$ROOT/home/dot_config/zsh/functions/headroom-claude.zsh" "$H/.config/zsh/functions/headroom-claude.zsh"
 test -z "$(cz hybrid diff)"
-# MEMORY.md and the cache manifest are created once and never overwritten; ai-mem is installed.
+# MEMORY.md, the cache manifest and the pi-nudge config are created once and never overwritten; ai-mem is installed.
 cmp "$ROOT/home/dot_config/private_ai-memory/create_structure.json" "$H/.config/ai-memory/structure.json"
 cmp "$ROOT/home/dot_local/bin/executable_ai-mem" "$H/.local/bin/ai-mem"
 test -x "$H/.local/bin/ai-mem"
 printf '%s\n' 'my memory' >"$H/.config/ai-memory/MEMORY.md"
 printf '%s\n' '{"sources": {"mine": {"dir": "/x"}}}' >"$H/.config/ai-memory/structure.json"
+printf '%s\n' '{"mine": {}}' >"$H/.config/pi-nudge/config.json"
 cz hybrid apply
+grep -q '"mine"' "$H/.config/pi-nudge/config.json"
 grep -qx 'my memory' "$H/.config/ai-memory/MEMORY.md"
 grep -q '"mine"' "$H/.config/ai-memory/structure.json"
 # The MCP sync script embeds the claude CLI path, so installing claude later reruns it.
@@ -518,6 +522,7 @@ O="$TMP/claude-only/home"
 test -f "$O/.claude/CLAUDE.md"
 test ! -e "$O/.pi"
 test ! -e "$O/.pi-lens"
+test ! -e "$O/.config/pi-nudge"
 test ! -e "$O/.local/bin/prompt-opt"
 test ! -e "$O/ai"
 

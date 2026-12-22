@@ -2,6 +2,7 @@
 {{- if not (has "pi" .harnesses) }}
 .pi/**
 .pi-lens/**
+.config/pi-nudge/**
 .local/bin/prompt-opt
 .local/bin/prompt-opt-history.mjs
 ai/**
