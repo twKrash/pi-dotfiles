@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 # Keep the caller's prompt-opt defaults out of the assertions.
 unset PROMPT_LAB_DIR PROMPT_OPT_TARGET_PROVIDER PROMPT_OPT_TARGET_MODEL PROMPT_OPT_TARGET_EFFORT PROMPT_OPT_TARGET_ENVIRONMENT \
   PROMPT_OPT_RUNNER_PROVIDER PROMPT_OPT_RUNNER_MODEL PROMPT_OPT_RUNNER_EFFORT PROMPT_OPT_PI_PROVIDER PROMPT_OPT_PI_MODEL PROMPT_OPT_PI_EFFORT \
-  PROMPT_OPT_ANTHROPIC_PROVIDER PROMPT_OPT_RUNNER_EXTENSION
+  PROMPT_OPT_RUNNER_EXTENSION
 TMP=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 HOME="$TMP/home"
@@ -18,7 +18,7 @@ grep -Fq 'direct CLI runs do not start a Goal' "$TMP/prompt-help.log"
 
 # Provider-only overrides reset incompatible inherited target-model defaults.
 PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/prompt-state" \
-  PROMPT_OPT_TARGET_MODEL=opus-5.5 "$PROMPT_OPT" --provider=openai --show-config >"$TMP/prompt-config.log"
+  PROMPT_OPT_TARGET_MODEL=opus-5.6 "$PROMPT_OPT" --provider=openai --show-config >"$TMP/prompt-config.log"
 grep -q 'Target: *provider=openai model=luna ' "$TMP/prompt-config.log"
 PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/sol-alias-state" \
   "$PROMPT_OPT" --model=sol --show-config >"$TMP/sol-alias-config.log"
@@ -144,6 +144,16 @@ grep -A1 -x -- '--extension' "$TMP/runner-ext-args" | tail -n 1 | grep -qx "$TMP
 if PATH="$TMP/mock-bin:$PATH" PI_CALLS="$TMP/runner-ext-calls" PROMPT_OPT_RUNNER_EXTENSION="$TMP/missing-ext.js" \
   PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/runner-ext-missing-state" "$PROMPT_OPT" "$TMP/runner-ext-request.md" >/dev/null 2>"$TMP/runner-ext-missing.log"; then exit 1; fi
 grep -q 'runner extension does not exist' "$TMP/runner-ext-missing.log"
+# The isolated Claude runner loads only the installed bridge.
+bridge="$TMP/pi-agent/npm/node_modules/pi-claude-bridge/src/index.ts"
+mkdir -p "$(dirname "$bridge")"
+cp "$TMP/runner-ext.js" "$bridge"
+PATH="$TMP/mock-bin:$PATH" PI_CODING_AGENT_DIR="$TMP/pi-agent" PI_CALLS="$TMP/bridge-calls" PI_ARGS="$TMP/bridge-args" \
+  PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/bridge-state" "$PROMPT_OPT" --model=sonnet-5.6 "$TMP/runner-ext-request.md" >/dev/null
+grep -qx -- '--no-extensions' "$TMP/bridge-args"
+grep -A1 -x -- '--extension' "$TMP/bridge-args" | tail -n 1 | grep -Fxq "$bridge"
+grep -qx 'claude-bridge' "$TMP/bridge-args"
+grep -qx 'claude-sonnet-5-6' "$TMP/bridge-args"
 # Context requests use configured tools, preserve context with --last, and never
 # reuse optimizer output that did not include the same live context.
 CONTEXT_PROJECT="$TMP/context-project"
@@ -273,14 +283,14 @@ if PATH="$TMP/mock-bin:$PATH" PI_CALLS="$TMP/context-success-link-calls" PROMPT_
   "$PROMPT_OPT" --context 'Inspect ADR-17' "$TMP/context-request.md" >/dev/null 2>&1; then echo 'symlinked successful-context state was accepted' >&2; exit 1; fi
 test ! -s "$TMP/context-success-link-calls"
 test "$(cat "$TMP/context-outside")" = 'outside context state'
-# PROMPT_OPT_ANTHROPIC_PROVIDER routes a resolved "anthropic" optimizer through another Pi provider only.
-PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/anthropic-provider-state" PROMPT_OPT_ANTHROPIC_PROVIDER=claude-bridge \
-  "$PROMPT_OPT" --model=opus-5.5 --opt-model=sonnet-5.5 --show-config >"$TMP/anthropic-provider.log"
-grep -q 'Optimizer: *provider=claude-bridge model=claude-sonnet-5-5 ' "$TMP/anthropic-provider.log"
+# Route Claude optimizers through the bridge, including an explicit Anthropic provider.
+PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/anthropic-provider-state" \
+  "$PROMPT_OPT" --model=opus-5.6 --opt-provider=anthropic --opt-model=sonnet-5.6 --show-config >"$TMP/anthropic-provider.log"
+grep -q 'Optimizer: *provider=claude-bridge model=claude-sonnet-5-6 ' "$TMP/anthropic-provider.log"
 PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/anthropic-default-state" \
-  "$PROMPT_OPT" --model=opus-5.5 --opt-model=sonnet-5.5 --show-config >"$TMP/anthropic-default.log"
-grep -q 'Optimizer: *provider=anthropic model=claude-sonnet-5-5 ' "$TMP/anthropic-default.log"
-PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/anthropic-openai-state" PROMPT_OPT_ANTHROPIC_PROVIDER=claude-bridge \
+  "$PROMPT_OPT" --model=opus-5.6 --opt-model=sonnet-5.6 --show-config >"$TMP/anthropic-default.log"
+grep -q 'Optimizer: *provider=claude-bridge model=claude-sonnet-5-6 ' "$TMP/anthropic-default.log"
+PROMPT_LAB_DIR="$LAB" XDG_STATE_HOME="$TMP/anthropic-openai-state" \
   "$PROMPT_OPT" --model=sol --show-config >"$TMP/anthropic-openai.log"
 grep -q 'Optimizer: *provider=openai ' "$TMP/anthropic-openai.log"
 # Exact-byte history is immutable and repeated requests should be served without Pi.

@@ -5,11 +5,11 @@ description: Subagent-driven development in Pi - spec, plan, pre-implementation 
 
 # Subagent-driven development (Pi)
 
-Before starting, confirm the main session is using the provider profile's strongest model. If not, ask the user to switch models and pause. Then keep the context and the decisions, and:
+Keep the current main-session model unless the user asks to switch. Consult `oracle` for architectural decisions. Keep ownership of the decisions.
 
-1. writes the spec and plan with superpowers (brainstorming, writing-plans), each decision with its reason;
-2. has the independent reviewer (see the Pi addendum) challenge the decisions against the ticket or spec before implementation, and revises the plan;
-3. hands the independent parts to parallel `worker`s, each with a self-contained brief (the spec, the decisions, and the graph findings for its part);
-4. has the independent reviewer review the whole change against the ticket or spec before reporting done.
+1. Write the spec and plan with superpowers (brainstorming, writing-plans), each decision with its reason.
+2. Have the independent reviewer (see the Pi addendum) challenge the decisions against the ticket or spec before implementation, then revise the plan.
+3. Hand the independent parts to parallel `worker`s, each with a self-contained brief (the spec, the decisions, and the graph findings for its part).
+4. Have the independent reviewer review the whole change against the ticket or spec before reporting done.
 
 Do not pass `model` or a thinking suffix to `subagent`. Do not use superpowers' own implementer and reviewer prompts for these roles.

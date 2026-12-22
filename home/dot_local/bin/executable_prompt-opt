@@ -36,15 +36,15 @@ prompt policy, not a tool-level sandbox; tool permissions remain as configured.
 
 Target (the model FOR WHICH the prompt is written):
   --model=NAME           luna (default), sol (GPT-6.1 Sol), sol-6 (GPT-6 Sol),
-                         sol-6.1, astra, opus-5.5, sonnet-5.5, haiku-5.5,
+                         sol-6.1, astra, opus-5.6, sonnet-5.6, haiku-5.5,
                          or an explicit model name.
   --provider=NAME        openai or anthropic (inferred from recognized model).
   --effort=LEVEL         Target reasoning effort (default: high).
   --environment=NAME     Target harness (default: pi).
 
 Optimizer (the model running INSIDE Pi):
-  --opt-provider=NAME    Actual Pi provider ID, e.g. openai or anthropic.
-  --opt-model=ID         Pi model ID or short alias (luna, sol, opus-5.5, etc.).
+  --opt-provider=NAME    Actual Pi provider ID, e.g. openai or claude-bridge.
+  --opt-model=ID         Pi model ID or short alias (luna, sol, opus-5.6, etc.).
                          Defaults to gpt-6-luna for OpenAI and the target
                          Claude model for Anthropic.
   --opt-effort=LEVEL     Pi --thinking level (default: high).
@@ -57,20 +57,19 @@ explicit options override them and invalidate the cached result if changed.
 
 Examples:
   prompt-opt --model=sol --effort=high
-  prompt-opt --model=opus-5.5 --effort=high
-  prompt-opt --provider=anthropic --model=sonnet-5.5 --effort=high
+  prompt-opt --model=opus-5.6 --effort=high
+  prompt-opt --provider=anthropic --model=sonnet-5.6 --effort=high
   prompt-opt --model=sol --opt-model=gpt-6-luna
-  prompt-opt --model=opus-5.5 --opt-model=claude-sonnet-5-5
+  prompt-opt --model=opus-5.6 --opt-model=claude-sonnet-5-6
   prompt-opt --context "Read ADR-17 and the OpenAPI contract" task.md
-  prompt-opt --last --model=opus-5.5
+  prompt-opt --last --model=opus-5.6
 
 Note: --provider names the TARGET family, not the Pi authentication provider.
 Use --opt-provider / --opt-model for your actual Pi provider and model IDs.
 Environment defaults (optional): PROMPT_OPT_TARGET_PROVIDER,
   PROMPT_OPT_TARGET_MODEL, PROMPT_OPT_TARGET_EFFORT, PROMPT_OPT_TARGET_ENVIRONMENT,
   PROMPT_OPT_RUNNER_PROVIDER, PROMPT_OPT_RUNNER_MODEL, PROMPT_OPT_RUNNER_EFFORT.
-  PROMPT_OPT_ANTHROPIC_PROVIDER: Pi provider that serves Anthropic models
-    (for example claude-bridge); replaces a resolved "anthropic" optimizer provider.
+  Claude optimizers use claude-bridge.
   PROMPT_OPT_RUNNER_EXTENSION: optional Pi extension to load for the optimizer run.
     Without --context, only this explicit extension is added; context mode also
     loads the configured Pi tools, skills, and extensions.
@@ -244,9 +243,8 @@ pi_id_for_model() {
   sol | sol-6.1) printf 'gpt-6.1-sol' ;;
   sol-6) printf 'gpt-6-sol' ;;
   astra) printf 'gpt-6-astra' ;;
-  opus-5.5 | sonnet-5.5 | haiku-5.5)
-    local family="${1%%-*}"
-    printf 'claude-%s-5-5' "$family"
+  opus-5.6 | sonnet-5.6 | opus-5.5 | sonnet-5.5 | haiku-5.5)
+    printf 'claude-%s' "${1//./-}"
     ;;
   *) printf '%s' "$1" ;;
   esac
@@ -262,7 +260,7 @@ fi
 while ((${#previous[@]} < 7)); do previous+=(""); done
 
 default_target_model=luna
-[[ "${arg_provider:-${PROMPT_OPT_TARGET_PROVIDER:-}}" == anthropic ]] && default_target_model=opus-5.5
+[[ "${arg_provider:-${PROMPT_OPT_TARGET_PROVIDER:-}}" == anthropic ]] && default_target_model=opus-5.6
 model="${previous[1]:-${PROMPT_OPT_TARGET_MODEL:-$default_target_model}}"
 [[ -z "$arg_model" ]] || model="$arg_model"
 [[ "$model" =~ ^[A-Za-z0-9._/-]+$ ]] || die 'invalid model name'
@@ -286,7 +284,7 @@ fi
 
 # --provider=anthropic without --model selects an Anthropic default.
 if [[ "$provider" == anthropic && "$model" == luna && -z "$arg_model" ]]; then
-  model='opus-5.5'
+  model='opus-5.6'
 fi
 
 effort="${arg_effort:-${previous[2]:-${PROMPT_OPT_TARGET_EFFORT:-high}}}"
@@ -323,7 +321,7 @@ fi
 if [[ -z "$opt_model" ]]; then
   if [[ "$opt_provider" == openai || "$opt_provider" == openai-codex ]]; then
     opt_model='gpt-6-luna'
-  elif [[ "$opt_provider" == anthropic ]]; then
+  elif [[ "$opt_provider" == anthropic || "$opt_provider" == claude-bridge ]]; then
     if [[ "$provider" == anthropic ]]; then
       opt_model="$(pi_id_for_model "$model")"
     else die 'when optimizing with Anthropic for OpenAI, also set --opt-model'; fi
@@ -332,8 +330,8 @@ if [[ -z "$opt_model" ]]; then
   fi
 fi
 opt_effort="${arg_opt_effort:-${previous[6]:-${PROMPT_OPT_RUNNER_EFFORT:-${PROMPT_OPT_PI_EFFORT:-high}}}}"
-# Some setups serve Anthropic models through another Pi provider (for example claude-bridge).
-if [[ "$opt_provider" == anthropic && -n "${PROMPT_OPT_ANTHROPIC_PROVIDER:-}" ]]; then opt_provider="$PROMPT_OPT_ANTHROPIC_PROVIDER"; fi
+# Keep the target family separate from the Pi provider used for inference.
+if [[ "$opt_provider" == anthropic || "$opt_model" == claude-* ]]; then opt_provider=claude-bridge; fi
 for id in "$opt_provider" "$opt_model" "$opt_effort"; do
   [[ "$id" =~ ^[A-Za-z0-9._/-]+$ ]] || die 'invalid optimizer provider, model, or effort'
 done
@@ -534,6 +532,9 @@ printf 'Optimizing for %s/%s (%s) with Pi %s/%s (%s)...\n' \
   "$provider" "$model" "$effort" "$opt_provider" "$opt_model" "$opt_effort" >&2
 debug_log "phase=pi_start executable=$pi_executable provider=$opt_provider model=$opt_model effort=$opt_effort"
 pi_started=$SECONDS
+if [[ "$opt_provider" == claude-bridge && "$context_mode" -eq 0 && -z "${PROMPT_OPT_RUNNER_EXTENSION:-}" ]]; then
+  PROMPT_OPT_RUNNER_EXTENSION="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/npm/node_modules/pi-claude-bridge/src/index.ts"
+fi
 [[ -z "${PROMPT_OPT_RUNNER_EXTENSION:-}" || -f "$PROMPT_OPT_RUNNER_EXTENSION" ]] ||
   die "runner extension does not exist: $PROMPT_OPT_RUNNER_EXTENSION"
 # Pi appends a missing --append-system-prompt path as literal text, so require the file.

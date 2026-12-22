@@ -1,6 +1,6 @@
 // Before the main agent settles, send it back once per prompt to start the independent reviewer when its diff
 // requires one (see core.mjs). pi-subagents children are skipped: a reviewer must not be told to start a reviewer.
-import { gateMessage, isReview, snapshotTree } from "./core.mjs";
+import { gateMessage, gateState, isReview, snapshotTree } from "./core.mjs";
 
 const REVIEWER = "a fresh, read-only `kapisch-reviewer` subagent (`reviewer` when kapisch is not installed)";
 const GATE = "review-gate";
@@ -10,16 +10,37 @@ const textOf = (content) =>
 // A skill body Pi injected on its own; `/skill:name task` (text after the body) is a real prompt.
 const BARE_SKILL = /^<skill name=[\s\S]*<\/skill>\s*$/;
 
+// A launch receipt is not a review result. Detached foreground runs also finish by notice.
+function pendingRun({ asyncId, runId, results } = {}) {
+  return asyncId ?? (results?.some((r) => r.detached || r.interrupted) ? runId : undefined);
+}
+
 // Session entries as gate calls.
 export function callsOf(entries) {
   const calls = [];
   const toolCalls = new Map();
+  const reviews = new Map();
   for (const entry of entries) {
     if (entry.type === "custom_message" && entry.customType === GATE) calls.push({ kind: "gate" });
     const message = entry.type === "message" ? entry.message : undefined;
+    const notice = entry.type === "custom_message" ? entry : message;
+    if (notice?.customType === "subagent-notify") {
+      for (const run of notice.details?.runs ?? []) {
+        const review = reviews.get(run.runId);
+        if (review) {
+          review.completed = run.status === "completed";
+          review.pending = run.status === "running";
+        }
+      }
+    }
     if (message?.role === "toolResult") {
       const call = toolCalls.get(message.toolCallId);
-      if (call) Object.assign(call, { completed: true, isError: message.isError });
+      if (!call) continue;
+      const runId = !message.isError && isReview(call) && pendingRun(message.details);
+      if (runId) {
+        call.pending = true;
+        reviews.set(runId, call);
+      } else Object.assign(call, { completed: true, isError: message.isError });
       continue;
     }
     if (message?.role === "user" && !BARE_SKILL.test(textOf(message.content))) calls.push({ kind: "prompt" });
@@ -54,15 +75,11 @@ export default function (pi) {
     const tree = pending.get(event.toolCallId);
     pending.delete(event.toolCallId);
     if (!tree || event.isError) return;
-    // An async launch (`details.asyncId`) and a detached or paused foreground run only acknowledge a start; the
-    // run's completion notice counts it.
-    const { asyncId, runId, results } = event.details ?? {};
-    const unfinished = asyncId ?? (results?.some((r) => r.detached || r.interrupted) ? runId : undefined);
+    const unfinished = pendingRun(event.details);
     if (unfinished) running.set(unfinished, tree);
     else lastReview = tree;
   });
-  // shortcut: appended notices (turn stopped, compaction, a wake already reserved) never reach this handler, so
-  // that review does not count and the next gate reviews in full; upgrade: also scan the session's custom_message entries.
+  // Branch replay also covers appended notices. Only live completions advance the delta snapshot.
   pi.on("message_end", (event) => {
     if (event.message?.customType !== "subagent-notify") return;
     for (const run of event.message.details?.runs ?? []) {
@@ -76,8 +93,13 @@ export default function (pi) {
   });
   pi.on("agent_before_settle", (event, ctx) => {
     if (sentBack) return;
-    const message = gateMessage(callsOf(ctx.sessionManager.getBranch()), ctx.cwd ?? process.cwd(), REVIEWER, lastReview);
-    if (!message) return;
+    const calls = callsOf(ctx.sessionManager.getBranch());
+    const cwd = ctx.cwd ?? process.cwd();
+    const gate = gateMessage(calls, cwd, REVIEWER, lastReview);
+    if (!gate) return;
+    const message = gateState(calls, cwd).pending
+      ? "Review gate: wait for the running review with subagent_wait and read its findings. If it started before your code changes, start a new review of the diff. If it failed or paused, resume or retry it before reporting done."
+      : gate;
     sentBack = true;
     return {
       entries: [...event.entries, { type: "custom_message", customType: GATE, content: message, display: true }],
