@@ -30,7 +30,7 @@
     }
   },
   "subagents": {
-    "defaultSubagentOnlyExtensions": ["~/.pi/agent/extensions/code-standards-guard.js", "~/.pi/agent/extensions/code-gates.js", "~/.pi/agent/npm/node_modules/@twkrash/pi-headroom/src/index.ts"],
+    "defaultSubagentOnlyExtensions": ["~/.pi/agent/extensions/code-standards-guard.js", "~/.pi/agent/extensions/code-gates.js", "~/.pi/agent/extensions/pi-nudge.js", "~/.pi/agent/npm/node_modules/@twkrash/pi-headroom/src/index.ts"],
     "agentOverrides": {
       "delegate": { "thinking": "low" },
       "scout": {
