@@ -108,6 +108,19 @@ function tightenPermission(local, repo) {
     if (next.packages.includes('npm:context-mode')) {
       next.packages = next.packages.filter((pkg) => pkg !== 'npm:context-mode@next');
     }
+    if (source.compaction) mergeDefaults(next, { compaction: source.compaction });
+    if (profile.defaultProvider === 'claude-bridge') {
+      // Both packages register the same provider. Keep local bridge pins and filters.
+      const sourceOf = (pkg) => typeof pkg === 'string' ? pkg : pkg?.source;
+      const bridge = 'npm:pi-claude-bridge';
+      const installed = oldPackages.find((pkg) => /^npm:pi-claude-bridge(?:@|$)/.test(sourceOf(pkg)));
+      next.packages = next.packages.filter((pkg) =>
+        !/^npm:pi-claude-agent-sdk(?:@|$)/.test(sourceOf(pkg)) &&
+        !(installed && installed !== bridge && pkg === bridge));
+      if (next.defaultProvider === 'anthropic') next.defaultProvider = profile.defaultProvider;
+      if ((!next.defaultProvider || next.defaultProvider === profile.defaultProvider) &&
+          /^claude-(sonnet|opus)-5-[56]$/.test(next.defaultModel)) next.defaultModel = profile.defaultModel;
+    }
     if (source.subagents) {
       if (next.subagents !== undefined && (!next.subagents || typeof next.subagents !== 'object' || Array.isArray(next.subagents))) throw new Error(`${targetPath}: subagents must be an object`);
       if (!next.subagents) next.subagents = {};
@@ -128,7 +141,7 @@ function tightenPermission(local, repo) {
       }
       mergeDefaults(next.subagents, source.subagents, 'subagents');
     }
-    // Profiles may set main-session defaults, but existing local choices always win.
+    // Profiles may set main-session defaults, but preserve unrelated local choices.
     for (const field of ['defaultProvider', 'defaultModel']) {
       if (profile[field] !== undefined && next[field] === undefined) next[field] = profile[field];
     }

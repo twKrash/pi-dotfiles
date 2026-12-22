@@ -41,4 +41,4 @@ If Herdr is expected to be available but fails, report the failure rather than s
   - performing file mutations with `edit` or `write`;
   - the operation must continue after the `codemode` script exits.
 - Prefer `ctx_batch` for independent or parallel gathering, `ctx_execute` for computation, filtering and file analysis that keeps raw data out of the parent context, and `ctx_search` for targeted retrieval from already indexed context.
-- Do not invoke native `subagent` through `codemode`. Launch `pi-subagents` directly so supervision, progress, lifecycle, and completion semantics remain visible to the parent. `herdr_*` tools may be orchestrated through `codemode` when appropriate.
+- Call `subagent` and its supervision tools directly, outside `codemode`. Use `subagent_status` to inspect progress, `subagent_steer` to redirect active work and `subagent_resume` to continue a paused run. Use `subagent_wait` when blocked on a result. Wait for successful completion and read the findings before reporting a required review as done. `herdr_*` tools may be orchestrated through `codemode` when appropriate.

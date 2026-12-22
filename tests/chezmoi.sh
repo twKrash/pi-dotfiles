@@ -34,7 +34,7 @@ node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
 cmp "$TMP/pi-settings.json" "$TMP/merged-settings.json"
 # Provider profiles supply main-session defaults when no local values exist.
 for profile in claude codex mixed; do
-  node "$ROOT/scripts/merge-json.mjs" settings "$TMP/settings-defaults.json" \
+  node "$ROOT/scripts/merge-json.mjs" settings "$ROOT/agent/settings.json" \
     "$ROOT/agent/providers/$profile.json" </dev/null >"$TMP/$profile-profile-settings.json"
 done
 node - "$ROOT" "$TMP" <<'NODE'
@@ -44,13 +44,37 @@ for (const name of ['claude', 'codex', 'mixed']) {
   const profilePath = `${root}/agent/providers/${name}.json`;
   const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
   const settings = JSON.parse(fs.readFileSync(`${tmp}/${name}-profile-settings.json`, 'utf8'));
+  if (name !== 'codex') {
+    if (!settings.packages.includes('npm:pi-claude-bridge') || settings.defaultModel !== 'claude-sonnet-5-6')
+      throw new Error('Missing Claude bridge or Sonnet 5.6 default');
+  }
+  if (settings.compaction.modelOverrides['claude-bridge/claude-opus-5-6'].reserveTokens !== 700000)
+    throw new Error('Missing compaction override');
   for (const field of ['defaultProvider', 'defaultModel']) {
     if (settings[field] !== profile[field]) throw new Error(`${field} missing from merged ${profilePath}`);
   }
 }
 const roles = JSON.parse(fs.readFileSync(`${tmp}/mixed-profile-settings.json`, 'utf8')).subagents.agentOverrides;
-if (roles.worker.model !== 'claude-bridge/claude-sonnet-5-5') throw new Error('Mixed worker profile missing');
+if (roles.worker.model !== 'claude-bridge/claude-sonnet-5-6') throw new Error('Mixed worker profile missing');
 if (roles.oracle.model !== 'openai/gpt-6.3-astra') throw new Error('Mixed oracle profile missing');
+NODE
+
+# Migrate the old Claude default once, preserving local compaction and unrelated settings.
+merge_mixed() {
+  node "$ROOT/scripts/merge-json.mjs" settings "$ROOT/agent/settings.json" "$ROOT/agent/providers/mixed.json"
+}
+echo '{"packages":["npm:pi-claude-agent-sdk@1","npm:pi-claude-bridge@0.13.3"],"defaultProvider":"anthropic","defaultModel":"claude-sonnet-5-5","compaction":{"reserveTokens":12345}}' |
+  merge_mixed >"$TMP/migrated.json"
+merge_mixed <"$TMP/migrated.json" >"$TMP/repeated.json"
+cmp "$TMP/migrated.json" "$TMP/repeated.json"
+node - "$TMP/migrated.json" <<'NODE'
+const s = require(process.argv[2]);
+const assert = require('node:assert/strict');
+assert.deepEqual(s.packages.filter(p => p.includes('pi-claude')), ['npm:pi-claude-bridge@0.13.3']);
+assert.equal(s.defaultProvider, 'claude-bridge');
+assert.equal(s.defaultModel, 'claude-sonnet-5-6');
+assert.equal(s.compaction.reserveTokens, 12345);
+assert.equal(s.compaction.keepRecentTokens, 20000);
 NODE
 
 # Repo permission defaults stay portable: no absolute user-home paths or one machine's checkouts.
@@ -298,10 +322,10 @@ if (!s.packages.includes('npm:@twkrash/pi-headroom')) throw new Error('headroom 
 if (s.packages.includes('git:github.com/nicobailon/pi-subagents')) throw new Error('legacy pi-subagents Git package retained');
 if (s.packages.includes('npm:context-mode@next') || !s.packages.includes('npm:context-mode')) throw new Error('context-mode@next not replaced by npm:context-mode');
 if (s.packages.filter((pkg) => pkg === 'npm:pi-subagents').length !== 1) throw new Error('npm pi-subagents package missing or duplicated');
-if (!s.packages.includes('npm:pi-claude-agent-sdk')) throw new Error('Claude SDK package missing');
+if (!s.packages.includes('npm:pi-claude-bridge')) throw new Error('Claude bridge package missing');
 if (s.defaultProvider !== 'keep-provider' || s.defaultModel !== 'keep-model') throw new Error('main model defaults changed');
-if (roles.scout.model !== 'claude-bridge/claude-haiku-4-5' || roles.scout.thinking !== 'low') throw new Error('Claude scout profile missing');
-if (roles.oracle.model !== 'claude-bridge/claude-opus-5-5' || roles.oracle.thinking !== 'high') throw new Error('Claude oracle profile missing');
+if (roles.scout.model !== 'claude-bridge/claude-haiku-5-5' || roles.scout.thinking !== 'low') throw new Error('Claude scout profile missing');
+if (roles.oracle.model !== 'claude-bridge/claude-opus-5-6' || roles.oracle.thinking !== 'high') throw new Error('Claude oracle profile missing');
 if (JSON.stringify(roles.scout.tools) !== JSON.stringify(['read', 'grep'])) throw new Error('scout tools changed');
 if (JSON.stringify(roles.worker.tools) !== JSON.stringify(['read', 'edit', 'write'])) throw new Error('worker tools changed');
 // The code-standards guard reaches subagents: its skill and extension join local lists.
@@ -437,7 +461,7 @@ const s = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
 const roles = s.subagents.agentOverrides;
 if (roles.scout.model !== 'openai/gpt-6-luna') throw new Error('Codex scout profile missing');
 if (roles.oracle.model !== 'openai/gpt-6.1-sol') throw new Error('Codex oracle profile missing');
-if (s.packages.includes('npm:pi-claude-agent-sdk')) throw new Error('Claude SDK added to Codex profile');
+if (s.packages.includes('npm:pi-claude-bridge')) throw new Error('Claude bridge added to Codex profile');
 NODE
 
 # A parent that is a symlink or a plain file is saved as-is (chezmoi would replace it with a directory),

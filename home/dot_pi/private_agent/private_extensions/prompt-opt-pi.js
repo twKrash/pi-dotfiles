@@ -35,8 +35,8 @@ const targetModels = [
   "sol-6",
   "sol-6.1",
   "astra",
-  "opus-5.5",
-  "sonnet-5.5",
+  "opus-5.6",
+  "sonnet-5.6",
   "haiku-5.5",
 ];
 const optimizerModels = [
@@ -45,14 +45,14 @@ const optimizerModels = [
   "gpt-6.1-sol",
   "gpt-6-sol",
   "gpt-6-astra",
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-haiku-5-5",
 ];
 const valueCompletions = {
   "--provider=": ["openai", "anthropic"],
   "--model=": targetModels,
-  "--opt-provider=": ["openai", "anthropic"],
+  "--opt-provider=": ["openai", "claude-bridge"],
   "--opt-model=": optimizerModels,
   "--opt-effort=": thinkingLevels,
 };

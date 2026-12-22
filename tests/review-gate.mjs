@@ -161,6 +161,24 @@ try {
   ];
   handlers.before_agent_start({ messageType: 'user' });
   assert.equal(handlers.agent_before_settle({ entries: [] }, ctx), undefined, 'Pi: a successful review opens the gate');
+  // Replay the real launch receipt on the branch, independently of live event handlers.
+  const launch = entries.slice(0, -1);
+  const replay = (details, runs = []) => {
+    const result = toolResult('review-success', false);
+    result.message.details = details;
+    entries = [...launch, result, { type: 'custom_message', customType: 'subagent-notify', details: { runs } }];
+    handlers.before_agent_start({ messageType: 'user' });
+    return handlers.agent_before_settle({ entries: [] }, ctx)?.entries[0].content;
+  };
+  for (const details of [{ asyncId: 'r' }, { runId: 'r', results: [{ detached: true }] },
+    { runId: 'r', results: [{ interrupted: true }] }]) {
+    assert.match(replay(details), /subagent_wait/);
+    assert.match(replay(details, [{ runId: 'other', status: 'completed' }]), /subagent_wait/);
+    for (const status of ['failed', 'stopped', 'paused']) {
+      assert.match(replay(details, [{ runId: 'r', status }]), /review the whole diff/);
+    }
+    assert.equal(replay(details, [{ runId: 'r', status: 'completed' }]), undefined);
+  }
   entries = [message('user', 'implement the ticket'), piEdit, { type: 'compaction', id: 'compact', parentId: 'edit', firstKeptEntryId: 'compact' }];
   contextEntries = [entries.at(-1)];
   handlers.before_agent_start({ messageType: 'user' });
