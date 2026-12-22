@@ -4,6 +4,8 @@
 #   2 session: tokens | context | cache
 #   3 limits:  allowance | lines changed | plugin modes
 in=$(cat)
+# Agent Usage (Herdr Power Tools) reads the limits from the cache this helper writes; it passes the input through and prints nothing.
+[ -f "$HOME/.claude/statusline/claude-statusline.mjs" ] && command -v node >/dev/null && printf '%s' "$in" | node "$HOME/.claude/statusline/claude-statusline.mjs" -- cat >/dev/null 2>&1
 j() { printf '%s' "$in" | jq -r "$1 // empty" 2>/dev/null; }
 c() { printf '\033[38;5;%sm%s\033[0m' "$1" "$2"; }   # c <256-color> <text>
 k() { awk -v n="${1:-0}" 'BEGIN{ if(n>=1e6) printf "%.1fM",n/1e6; else if(n>=1e3) printf "%.1fk",n/1e3; else printf "%d",n }'; }
