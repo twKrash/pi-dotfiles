@@ -36,7 +36,9 @@ const targetModels = [
   "sol-6.1",
   "astra",
   "opus-5.6",
+  "opus-5.5",
   "sonnet-5.6",
+  "sonnet-5.5",
   "haiku-5.5",
 ];
 const optimizerModels = [
@@ -46,7 +48,9 @@ const optimizerModels = [
   "gpt-6-sol",
   "gpt-6-astra",
   "claude-opus-5-6",
+  "claude-opus-5-5",
   "claude-sonnet-5-6",
+  "claude-sonnet-5-5",
   "claude-haiku-5-5",
 ];
 const valueCompletions = {

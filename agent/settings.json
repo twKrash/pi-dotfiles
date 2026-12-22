@@ -25,6 +25,8 @@
     "keepRecentTokens": 20000,
     "reserveTokens": 92000,
     "modelOverrides": {
+      "claude-bridge/claude-sonnet-5-5": { "reserveTokens": 700000 },
+      "claude-bridge/claude-opus-5-5": { "reserveTokens": 700000 },
       "claude-bridge/claude-sonnet-5-6": { "reserveTokens": 700000 },
       "claude-bridge/claude-opus-5-6": { "reserveTokens": 700000 }
     }
