@@ -1,6 +1,6 @@
 // Before the main agent settles, send it back once per prompt to start the independent reviewer when its diff
 // requires one (see core.mjs). pi-subagents children are skipped: a reviewer must not be told to start a reviewer.
-import { gateMessage, isReview, snapshotTree } from "./core.mjs";
+import { gateMessage, gateState, isReview, snapshotTree } from "./core.mjs";
 
 const REVIEWER = "a fresh, read-only `kapisch-reviewer` subagent (`reviewer` when kapisch is not installed)";
 const GATE = "review-gate";
@@ -94,12 +94,11 @@ export default function (pi) {
   pi.on("agent_before_settle", (event, ctx) => {
     if (sentBack) return;
     const calls = callsOf(ctx.sessionManager.getBranch());
-    const gate = gateMessage(calls, ctx.cwd ?? process.cwd(), REVIEWER, lastReview);
+    const cwd = ctx.cwd ?? process.cwd();
+    const gate = gateMessage(calls, cwd, REVIEWER, lastReview);
     if (!gate) return;
-    const pendingReview = calls.slice(calls.findLastIndex((call) => call.kind === "prompt") + 1)
-      .some((call) => call.pending);
-    const message = pendingReview
-      ? "Review gate: check the existing review with subagent_status and wait for its result with subagent_wait. If it failed or paused, resume or retry it before reporting done."
+    const message = gateState(calls, cwd).pending
+      ? "Review gate: wait for the running review with subagent_wait and read its findings. If it started before your code changes, start a new review of the diff. If it failed or paused, resume or retry it before reporting done."
       : gate;
     sentBack = true;
     return {

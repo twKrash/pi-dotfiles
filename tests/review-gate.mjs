@@ -179,6 +179,21 @@ try {
     }
     assert.equal(replay(details, [{ runId: 'r', status: 'completed' }]), undefined);
   }
+  // A review launched before the first code edit (a plan review) says nothing about that code.
+  const reviewCall = (id) => message('assistant', [{ type: 'toolCall', id, name: 'subagent', arguments: { agent: 'kapisch-reviewer' } }]);
+  const receipt = (id) => ({ type: 'message', message: { ...toolResult(id, false).message, details: { asyncId: id } } });
+  const planEdit = message('assistant', [{ type: 'toolCall', id: 'plan', name: 'write', arguments: { path: 'PLAN.md' } }]);
+  entries = [message('user', 'implement the ticket'), planEdit, reviewCall('plan-review'), receipt('plan-review'), piEdit];
+  handlers.before_agent_start({ messageType: 'user' });
+  assert.match(handlers.agent_before_settle({ entries: [] }, ctx).entries[0].content, /review the whole diff/, 'Pi: a pending plan review does not cover later code');
+  const shellPlan = message('assistant', [{ type: 'toolCall', id: 'plan', name: 'bash', arguments: { command: 'cat > PLAN.md <<X' } }]);
+  const shellCtx = { ...ctx, sessionManager: { getBranch: () => entries.with(1, shellPlan) } };
+  handlers.before_agent_start({ messageType: 'user' });
+  assert.match(handlers.agent_before_settle({ entries: [] }, shellCtx).entries[0].content, /started before your code changes, start a new review/,
+    'Pi: a shell-written plan counts as an edit, so the wait message covers a plan review');
+  entries = [...entries, reviewCall('code-review'), receipt('code-review')];
+  handlers.before_agent_start({ messageType: 'user' });
+  assert.match(handlers.agent_before_settle({ entries: [] }, ctx).entries[0].content, /subagent_wait/, 'Pi: a pending review of the code is waited for');
   entries = [message('user', 'implement the ticket'), piEdit, { type: 'compaction', id: 'compact', parentId: 'edit', firstKeptEntryId: 'compact' }];
   contextEntries = [entries.at(-1)];
   handlers.before_agent_start({ messageType: 'user' });

@@ -225,16 +225,23 @@ export function isReview(call) {
 }
 
 // The current turn (since the last user prompt): whether it edited files, whether a review ran after its
-// first edit (fixes made after the review are expected), and whether the gate already sent it back. `calls` is [{kind: "prompt" | "gate"} |
-// {kind: "tool", name, input, completed, isError}] in session order. `counts` picks the edits that count.
+// first edit (fixes made after the review are expected), whether one launched after it still runs (`pending`, Pi only),
+// and whether the gate already sent it back. `calls` is [{kind: "prompt" | "gate"} |
+// {kind: "tool", name, input, completed, pending, isError}] in session order. `counts` picks the edits that count.
 export function turnState(calls, counts = isEdit) {
   const turn = calls.slice(calls.findLastIndex((call) => call.kind === "prompt") + 1);
   const firstEdit = turn.findIndex((call) => call.kind === "tool" && counts(call));
   return {
     edited: firstEdit >= 0,
     reviewed: turn.slice(firstEdit + 1).some((call) => call.kind === "tool" && call.completed && !call.isError && isReview(call)),
+    pending: turn.slice(firstEdit + 1).some((call) => call.pending),
     sentBack: turn.some((call) => call.kind === "gate"),
   };
+}
+
+// turnState() with the edits that count in the given mode.
+export function gateState(calls, cwd, modeName = process.env.REVIEW_GATE_MODE) {
+  return turnState(calls, modeOf(modeName).anyEdit ? isEdit : (call) => editsRepoCode(call, cwd));
 }
 
 // One line of the reviewers' severity scale (entrix-review-methodology, kapisch), for a reviewer that lacks it.
@@ -263,7 +270,7 @@ const TRIVIAL_RULE =
 // MODES key (default: REVIEW_GATE_MODE, else DEFAULT_MODE).
 export function gateMessage(calls, cwd, reviewer, lastReview, modeName = process.env.REVIEW_GATE_MODE) {
   const mode = modeOf(modeName);
-  const { edited, reviewed, sentBack } = turnState(calls, mode.anyEdit ? isEdit : (call) => editsRepoCode(call, cwd));
+  const { edited, reviewed, sentBack } = gateState(calls, cwd, modeName);
   if (!edited || reviewed || sentBack || !needsReview(changedCode(cwd), mode.dirs)) return undefined;
   const now = usableReview(cwd, lastReview) && snapshotTree(cwd);
   // Since that review: in `paranoid` any code change needs another one, else only changes that need one on their own.
