@@ -60,6 +60,8 @@ After: "Last night's import failed because its token had expired. I've renewed i
 | Email | `Subject:` as the first line, then plain paragraphs without Markdown |
 | Unknown | The chat rules |
 
+Put a space after every bare URL, including one at the end of a line: pasting can drop the line break and merge the URL with the next line. When text about the link follows, keep it on the same line instead of starting a new one: `- Retry fix (ABC-12): https://example.com/pull/7 (stops the duplicate jobs, can be merged at any time)`. Never put punctuation directly after a URL.
+
 Write `@name` only when the user asked to mention that person.
 
 ## Output
