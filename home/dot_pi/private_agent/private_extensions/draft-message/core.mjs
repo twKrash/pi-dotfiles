@@ -13,6 +13,7 @@ const WORDS = String.raw`\s+(?:[^\s.!?]+\s+){0,4}?`;
 const NEAR = String.raw`\b[^.!?]{0,60}?\b`;
 const ASKS = [
   String.raw`\b(?:draft|write|compose|prepare|formulate|create|suggest|give me|(?:i|we) need|re-?write|reword|rephrase|polish|proofread|shorten)${WORDS}${TEXT}\b`,
+  String.raw`\banswer (?:this|that|the|his|her|their)${WORDS}${TEXT}\b`,
   String.raw`\b(?:make|improve) (?:this|my|the)${WORDS}${TEXT}\b`,
   String.raw`\bturn\b${NEAR}into${WORDS}${TEXT}\b`,
   String.raw`\b(?:draft|re-?write|reword|rephrase|reply|respond|answer|write (?:to|back|something|it|this))${NEAR}${PLACE}\b`,
@@ -32,6 +33,7 @@ const NOT_THE_REQUEST = [
   /\b(?:commit|error|log|exception|warning|validation|code|kafka|sqs|queue|api|http|\d{3}) (?:messages?|comments?|responses?)\b/gi,
   /\b(?:messages?|e-?mails?|comments?|responses?|posts?|updates?|slack|teams|jira|github|gitlab|notion) (?:handlers?|consumers?|producers?|parsers?|queues?|clients?|services?|bus|brokers?|schemas?|tables?|models?|dtos?|types?|class(?:es)?|endpoints?|apis?|integrations?|actions?|workflows?|bots?|webhooks?|validators?|templates?|quer(?:y|ies)|statements?|functions?|methods?|scripts?|fields?|columns?|times?)\b/gi,
   /\bdocstrings?(?: and|,| or) comments?\b/gi,
+  /\b(?:and|or|then|to|that|which) update\b/gi,
   /\bcreate(?:,| or| and|\/) ?update\b/gi,
   /\bdraft (?:pr|pull request)s?\b(?! (?:description|summary|body|comment))/gi,
 ];

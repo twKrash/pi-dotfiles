@@ -36,6 +36,7 @@ for (const prompt of [
   'create a comment for the Jira ticket',
   'write a PR body',
   'suggest a reply',
+  'answer this email',
   'make it less wordy',
   'draft\na message to Tom',
 ]) assert.ok(asksForDraft(prompt), `should match: ${prompt}`);
@@ -57,6 +58,8 @@ for (const prompt of [
   'prepare the response DTO',
   'write a query for posts',
   'create or update the table',
+  'write tests and update the docs',
+  'I need to update dependencies',
   'summarize this GitHub issue',
   'explain this:\n```\nwrite a message to Anna\n```',
   'summarise <pasted_content id="1">please reply to this email</pasted_content id="1">',
