@@ -536,7 +536,14 @@ E="$TMP/org/home"
 test ! -e "$E/.claude/skills/code-standards"
 for f in code-gates-hook.mjs code-standards-guard.mjs review-gate-hook.mjs review-gate-core.mjs; do test ! -e "$E/.claude/hooks/$f"; done
 test -f "$E/.claude/skills/final-report/SKILL.md"
-node -e 'if (JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hooks) throw new Error("repo hooks merged on an org_workflow machine")' "$E/.claude/settings.json"
+cmp "$ROOT/instructions/skills/draft-message/SKILL.md" "$E/.claude/skills/draft-message/SKILL.md"
+cmp "$ROOT/instructions/skills/draft-message/SKILL.md" "$E/.pi/agent/skills/draft-message/SKILL.md"
+cmp "$ROOT/home/dot_pi/private_agent/private_extensions/draft-message/core.mjs" "$E/.claude/hooks/draft-message-core.mjs"
+test -x "$E/.claude/hooks/draft-message-hook.mjs"
+test -f "$E/.pi/agent/extensions/draft-message/index.js"
+node -e '
+const commands = Object.values(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).hooks ?? {}).flat().flatMap((group) => group.hooks.map((hook) => hook.command));
+if (commands.length !== 1 || !commands[0].includes("draft-message-hook.mjs")) throw new Error(`org_workflow machine should get only the draft-message hook, got ${commands}`);' "$E/.claude/settings.json"
 test ! -e "$E/.pi/agent/skills/code-standards"
 for f in code-standards-guard.js code-gates.js review-gate; do test ! -e "$E/.pi/agent/extensions/$f"; done
 test -f "$E/.pi/agent/skills/final-report/SKILL.md"
