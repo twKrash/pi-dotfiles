@@ -16,7 +16,6 @@
     "npm:pi-tool-stats",
     "npm:@twkrash/pi-session-inspector",
     "npm:@twkrash/pi-headroom",
-    "npm:pi-jev",
     "npm:pi-open-tui",
     "npm:pi-subagents"
   ],
