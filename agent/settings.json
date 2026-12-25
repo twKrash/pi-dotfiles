@@ -17,7 +17,8 @@
     "npm:@twkrash/pi-session-inspector",
     "npm:@twkrash/pi-headroom",
     "npm:pi-open-tui",
-    "npm:pi-subagents"
+    "npm:pi-subagents",
+    "npm:billion-context-pi@0.1.83"
   ],
   "compaction": {
     "enabled": true,
